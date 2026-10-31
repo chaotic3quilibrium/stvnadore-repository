@@ -3,6 +3,7 @@ package org.stvnadore.repository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.javalin.Javalin;
+import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.repository.edge.SchemaPublishHandler;
 import org.stvnadore.repository.engine.RelationalProjectionSweeper;
 import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
@@ -64,19 +65,19 @@ public class RepositoryApplication {
     // 4. Create Engine
     var engine = new SimpleSchemaRepositoryEngine(casStorage, indexRepository, catalogCache);
 
-    // 5. Configure Javalin App using Virtual Threads
+    // 5. Configure Javalin App using Virtual Threads (64 MiB wire frame ceiling + 1 MiB transport headroom)
     var app = Javalin.create(config -> {
-      config.http.maxRequestSize = 32_000_000L;
+      config.http.maxRequestSize = StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + 1_048_576L;
       config.jetty.modifyServer(server -> {
         if (server.getThreadPool() instanceof org.eclipse.jetty.util.thread.QueuedThreadPool queuedThreadPool) {
           queuedThreadPool.setVirtualThreadsExecutor(Executors.newVirtualThreadPerTaskExecutor());
         }
       });
     });
-    
+
     var handler = new SchemaPublishHandler(engine, casStorage);
     handler.configureRoutes(app);
-    
+
     // 6. Configure and spin up RelationalProjectionSweeper in background virtual thread
     var scanner = new FileSystemCasScanner(casRoot);
     var sweeper = new RelationalProjectionSweeper(casStorage, indexRepository, scanner, casRoot);

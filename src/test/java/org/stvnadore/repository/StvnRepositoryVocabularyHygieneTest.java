@@ -17,8 +17,8 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Automated regression test asserting that zero raw typic, facet, or value-track
- * string literals exist in production code outside approved constant definitions.
+ * Automated regression test asserting token hygiene and zero ANTLR CST or legacy 1.x AST coupling
+ * across {@code src/main} and {@code src/test}.
  */
 public class StvnRepositoryVocabularyHygieneTest {
 
@@ -150,5 +150,39 @@ public class StvnRepositoryVocabularyHygieneTest {
             }
         }
         assertTrue(violations.isEmpty(), "Found references to deleted StvnStringCapacityUtils:\n" + String.join("\n", violations));
+    }
+
+    @Test
+    @DisplayName("HYGIENE-03: Zero ANTLR CST, parser, lowering, or legacy AST imports across src/main and src/test")
+    void testZeroAntlrCstAndLegacyAstCoupling() throws IOException {
+        List<String> forbiddenSymbols = List.of(
+            "org.antlr.v4.runtime",
+            "org.stvnadore.core.parser",
+            "org.stvnadore.core.ast",
+            "org.stvnadore.core.lowering",
+            "StvnTypeResolver",
+            "DEFAULT_UNBOUNDED_STRING_CAPACITY",
+            "stvnInclfContent"
+        );
+        Path rootSrc = Paths.get("src");
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> stream = Files.walk(rootSrc)) {
+            List<Path> javaFiles = stream.filter(Files::isRegularFile)
+                .filter(p -> p.toString().endsWith(".java"))
+                .filter(p -> !p.getFileName().toString().equals("StvnRepositoryVocabularyHygieneTest.java"))
+                .toList();
+            for (Path file : javaFiles) {
+                List<String> lines = Files.readAllLines(file);
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i);
+                    for (String forbidden : forbiddenSymbols) {
+                        if (line.contains(forbidden)) {
+                            violations.add(file + ":" + (i + 1) + " references prohibited symbol: " + forbidden);
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(violations.isEmpty(), "Prohibited ANTLR CST or 1.x AST coupling detected:\n" + String.join("\n", violations));
     }
 }

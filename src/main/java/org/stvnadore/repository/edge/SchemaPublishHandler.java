@@ -3,33 +3,34 @@ package org.stvnadore.repository.edge;
 import io.javalin.Javalin;
 import io.javalin.http.Context;
 import io.javalin.http.Handler;
+import org.stvnadore.core.StvnCompilationResult;
 import org.stvnadore.core.StvnCompiler;
 import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.core.binary.SchemaIdentityStrategy;
 import org.stvnadore.core.binary.StvnBinaryDecoder;
 import org.stvnadore.core.binary.StvnBinaryEncoder;
 import org.stvnadore.core.binary.exceptions.UnsupportedEncodingStrategyException;
-import org.stvnadore.core.ir.StvnValue;
-import org.stvnadore.core.StvnVocabulary;
+import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.core.validation.MalformedPayloadException;
 import org.stvnadore.repository.domain.CompileDiagnostic;
 import org.stvnadore.repository.domain.PublishRequest;
 import org.stvnadore.repository.domain.PublishResult;
 import org.stvnadore.repository.domain.SchemaMetadata;
 import org.stvnadore.repository.domain.SchemaRepositoryEngine;
-import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.infrastructure.StvnCasPackager;
 import org.stvnadore.repository.ports.CasStoragePort;
 
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import java.util.zip.CRC32C;
-import org.stvnadore.core.binary.StvnSchemaHasher;
 
 /**
  * HTTP request handler managing schema publication and retrieval REST endpoints.
@@ -41,13 +42,15 @@ public class SchemaPublishHandler implements Handler {
     /** Canonical media type for binary STVN streams ({@code application/stvn-bin}). */
     public static final String MEDIA_TYPE_STVN_BIN = "application/stvn-bin";
 
+    private static final Pattern HEX_64_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
+
     private final SchemaRepositoryEngine engine;
     private final CasStoragePort casStoragePort;
 
     /**
-     * Constructs a SchemaPublishHandler with an engine and CAS storage port.
+     * Constructs a {@link SchemaPublishHandler} with an engine and CAS storage port.
      *
-     * @param engine the schema repository engine
+     * @param engine         the schema repository engine
      * @param casStoragePort the CAS storage port
      */
     public SchemaPublishHandler(SchemaRepositoryEngine engine, CasStoragePort casStoragePort) {
@@ -79,7 +82,7 @@ public class SchemaPublishHandler implements Handler {
             return;
         }
 
-        String lowerContentType = contentType.toLowerCase();
+        String lowerContentType = contentType.toLowerCase(Locale.ROOT);
         if (lowerContentType.startsWith(MEDIA_TYPE_STVN_BIN) || lowerContentType.startsWith("application/octet-stream")) {
             handleBinaryUpload(ctx);
             return;
@@ -97,11 +100,29 @@ public class SchemaPublishHandler implements Handler {
         String schemaName = ctx.pathParam("name");
         String sourceText = ctx.body();
 
-        if (sourceText.length() > StvnVocabulary.DEFAULT_UNBOUNDED_STRING_CAPACITY) {
+        BigInteger codePoints = BigInteger.valueOf(sourceText.codePointCount(0, sourceText.length()));
+        if (codePoints.compareTo(StvnVocabulary.DEFAULT_MAX_SIZE) > 0) {
+            int bound = StvnVocabulary.DEFAULT_MAX_SIZE.intValueExact();
             ctx.status(422);
-            ctx.json(Map.of(
-                "error", "Capacity Overflow",
-                "message", "Payload exceeds maximum allowed string capacity: " + StvnVocabulary.DEFAULT_UNBOUNDED_STRING_CAPACITY + " characters"
+            ctx.json(List.of(
+                CompileDiagnostic.ofCode(
+                    "E012",
+                    "ERR_CAPACITY_OVERFLOW",
+                    "Payload exceeds maximum character cardinality: " + StvnVocabulary.DEFAULT_MAX_SIZE + " code points",
+                    1, 0, Math.min(bound, sourceText.length()), sourceText.length()
+                )
+            ));
+            return;
+        }
+        if (sourceText.getBytes(StandardCharsets.UTF_8).length > StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES) {
+            ctx.status(422);
+            ctx.json(List.of(
+                CompileDiagnostic.ofCode(
+                    "E012",
+                    "ERR_CAPACITY_OVERFLOW",
+                    "UTF-8 payload exceeds maximum wire frame size: " + StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + " bytes",
+                    1, 0, 0, sourceText.length()
+                )
             ));
             return;
         }
@@ -127,17 +148,21 @@ public class SchemaPublishHandler implements Handler {
             return;
         }
 
-        if (binaryBytes.length > StvnVocabulary.DEFAULT_UNBOUNDED_STRING_CAPACITY) {
+        if (binaryBytes.length > StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES) {
             ctx.status(422);
-            ctx.json(Map.of(
-                "error", "Capacity Overflow",
-                "message", "Binary payload exceeds maximum allowed capacity: " + StvnVocabulary.DEFAULT_UNBOUNDED_STRING_CAPACITY + " bytes"
+            ctx.json(List.of(
+                CompileDiagnostic.ofCode(
+                    "E012",
+                    "ERR_CAPACITY_OVERFLOW",
+                    "Binary payload exceeds maximum wire frame size: " + StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + " bytes",
+                    1, 0, StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES, binaryBytes.length
+                )
             ));
             return;
         }
 
         // Zero-Trust Perimeter Verification:
-        // Enforces magic bytes, CRC-32C trailer validation (Byte 4 Bit 7), and Strategy 0x8 Whitelist
+        // Enforces magic bytes, CRC-32C trailer validation (Byte 4 Bit 7), and Strategy 0x8 whitelist
         try {
             if (binaryBytes.length < 5 ||
                 binaryBytes[0] != (byte) 'S' || binaryBytes[1] != (byte) 'T' ||
@@ -173,15 +198,17 @@ public class SchemaPublishHandler implements Handler {
             int identityStrategyCode = controlByte & 0x0F;
             if (identityStrategyCode != 0x08) {
                 ctx.status(422);
-                ctx.json(List.of(new CompileDiagnostic(
-                    "ERR_UNSUPPORTED_STRATEGY: Binary schema uploads must strictly use Ephemeral Strategy (0x8); received: 0x" +
-                        Integer.toHexString(identityStrategyCode).toUpperCase(),
+                ctx.json(List.of(CompileDiagnostic.ofCode(
+                    "E028",
+                    "ERR_UNSUPPORTED_STRATEGY",
+                    "Binary schema uploads must use Ephemeral Strategy (0x8); received: 0x" +
+                        Integer.toHexString(identityStrategyCode).toUpperCase(Locale.ROOT),
                     1, 4, 4, 5
                 )));
                 return;
             }
 
-            var root = SimpleSchemaRepositoryEngine.openSelfDescribingBinary(ByteBuffer.wrap(binaryBytes));
+            var root = StvnBinaryDecoder.open(ByteBuffer.wrap(binaryBytes));
 
             PublishRequest request = new PublishRequest(schemaName, binaryBytes);
             PublishResult result = engine.publishBinary(request, root);
@@ -270,15 +297,17 @@ public class SchemaPublishHandler implements Handler {
     }
 
     /**
-     * Handles GET requests for retrieving raw canonical schema text by 64-character CAS hash.
+     * Handles GET requests for retrieving canonical schema definitions by 64-character CAS hash
+     * as either {@code application/stvn} text or on-demand Strategy {@code 0x08} {@code .stvn_bd}
+     * binary ({@code Accept: application/stvn-bin}).
      *
      * @param ctx the Javalin HTTP context
      */
     public void handleGetCasPayload(Context ctx) {
         String casHash = ctx.pathParam("hash");
-        if (casHash.length() != 64) {
+        if (!HEX_64_PATTERN.matcher(casHash).matches()) {
             ctx.status(400);
-            ctx.json(Map.of("error", "Invalid CAS hash length. Expected 64-char hex string."));
+            ctx.json(Map.of("error", "Invalid CAS hash. Expected 64-character hexadecimal string."));
             return;
         }
 
@@ -294,38 +323,8 @@ public class SchemaPublishHandler implements Handler {
             return;
         }
 
-        // 1. If stored bytes are already an STVN binary payload (magic bytes 'S','T','V','N')
-        boolean isStoredBinary = envelopeBytes.length >= 4 &&
-            envelopeBytes[0] == (byte) 'S' && envelopeBytes[1] == (byte) 'T' &&
-            envelopeBytes[2] == (byte) 'V' && envelopeBytes[3] == (byte) 'N';
-
         String acceptHeader = ctx.header("Accept");
-        boolean requestsBinary = acceptHeader != null && acceptHeader.toLowerCase().contains(MEDIA_TYPE_STVN_BIN);
-
-        if (isStoredBinary) {
-            if (requestsBinary) {
-                ctx.contentType(MEDIA_TYPE_STVN_BIN);
-                ctx.result(envelopeBytes);
-                return;
-            }
-            // Transcode stored Strategy 0x8 binary schema to UTF-8 text for application/stvn requests
-            try {
-                if (envelopeBytes.length >= 6 && (envelopeBytes[4] & 0x0F) == 0x08) {
-                    var root = SimpleSchemaRepositoryEngine.openSelfDescribingBinary(ByteBuffer.wrap(envelopeBytes));
-                    if (root.context().identityStrategy().isPresent() &&
-                        root.context().identityStrategy().get() instanceof SchemaIdentityStrategy.SelfDescribingSchema self) {
-                        ctx.contentType(MEDIA_TYPE_STVN);
-                        ctx.result(self.stvnInclfContent());
-                        return;
-                    }
-                }
-            } catch (Exception ignored) {
-                // Fallback to streaming raw binary if unpack fails
-            }
-            ctx.contentType(MEDIA_TYPE_STVN_BIN);
-            ctx.result(envelopeBytes);
-            return;
-        }
+        boolean requestsBinary = acceptHeader != null && acceptHeader.toLowerCase(Locale.ROOT).contains(MEDIA_TYPE_STVN_BIN);
 
         String envelopeText = new String(envelopeBytes, StandardCharsets.UTF_8);
         Optional<String> unpacked = StvnCasPackager.unpackSourceText(envelopeText);
@@ -333,51 +332,32 @@ public class SchemaPublishHandler implements Handler {
 
         if (requestsBinary) {
             try {
-                byte[] hashBytes = HexFormat.of().parseHex(casHash);
-                // Attempt to compile sourceText first, or fallback to envelopeText AST
-                Optional<StvnValue> astOpt = StvnCompiler.compilePayload(responsePayload, null, StvnParserConfig.SYSTEM_STRICT);
-                if (astOpt.isEmpty()) {
-                    astOpt = StvnCompiler.compilePayload(envelopeText, null, StvnParserConfig.SYSTEM_STRICT);
-                }
-                if (astOpt.isEmpty()) {
-                    String fallbackEnvelope = StvnCasPackager.packageEnvelope("schema.stvn_d", casHash, responsePayload);
-                    astOpt = StvnCompiler.compilePayload(fallbackEnvelope, null, StvnParserConfig.SYSTEM_STRICT);
-                }
-                if (astOpt.isPresent()) {
-                    StvnValue rootVal = astOpt.get();
-                    byte[] astSchemaHash = (rootVal.schema() != null)
-                        ? StvnSchemaHasher.computeSha256(rootVal.schema())
-                        : hashBytes;
+                StvnCompilationResult<StvnDocument> compiled = StvnCompiler.compile(
+                    responsePayload,
+                    null,
+                    StvnParserConfig.DEFAULT
+                );
+                if (!compiled.hasErrors() && compiled.document().isPresent()) {
+                    StvnDocument doc = compiled.document().get();
                     var encoder = new StvnBinaryEncoder(
                         true,
-                        new SchemaIdentityStrategy.ExplicitSha256(astSchemaHash)
+                        new SchemaIdentityStrategy.SelfDescribingSchema(responsePayload),
+                        true
                     );
-                    ByteBuffer encoded = encoder.encode(rootVal);
+                    ByteBuffer encoded = doc.meta().isPresent()
+                        ? encoder.encodeDefinitionsText(responsePayload, doc.meta().get())
+                        : encoder.encode(doc);
                     byte[] binaryResponse = new byte[encoded.remaining()];
                     encoded.get(binaryResponse);
-
-                    // Overwrite embedded 32-byte header hash with authoritative CAS address (offset 6 after MetaControlByte)
-                    System.arraycopy(hashBytes, 0, binaryResponse, 6, 32);
-
-                    // Recalculate CRC-32C trailer over payload (excluding last 4 trailer bytes)
-                    CRC32C crc = new CRC32C();
-                    crc.update(binaryResponse, 0, binaryResponse.length - 4);
-                    int crcVal = (int) crc.getValue();
-                    binaryResponse[binaryResponse.length - 4] = (byte) (crcVal & 0xFF);
-                    binaryResponse[binaryResponse.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
-                    binaryResponse[binaryResponse.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
-                    binaryResponse[binaryResponse.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
-
                     ctx.contentType(MEDIA_TYPE_STVN_BIN);
                     ctx.result(binaryResponse);
                     return;
                 }
             } catch (Exception ignored) {
-                // If binary compilation/encoding fails, fall through to text response
+                // Fall through to UTF-8 STVN text response if binary transcoding fails
             }
         }
 
-        // Return raw application/stvn schema stream
         ctx.contentType(MEDIA_TYPE_STVN);
         ctx.result(responsePayload);
     }

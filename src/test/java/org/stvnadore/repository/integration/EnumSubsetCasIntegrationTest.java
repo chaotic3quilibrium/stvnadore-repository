@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.stvnadore.core.StvnSchemaFlattener;
+import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.edge.SchemaPublishHandler;
 import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
@@ -33,11 +34,14 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Integration test verifying Content-Addressable Storage (CAS) isolation,
- * address divergence, and sharded file generation across enum subset schemas.
+ * address divergence, and 2/64 sharded file generation across enum subset schemas.
  */
 @NullMarked
 public class EnumSubsetCasIntegrationTest {
@@ -70,7 +74,7 @@ public class EnumSubsetCasIntegrationTest {
         var engine = new SimpleSchemaRepositoryEngine(casStorage, indexRepo, catalogCache);
         var handler = new SchemaPublishHandler(engine, casStorage);
 
-        app = Javalin.create().start(0);
+        app = Javalin.create(cfg -> cfg.http.maxRequestSize = StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + 1_048_576L).start(0);
         handler.configureRoutes(app);
         port = app.port();
         httpClient = HttpClient.newHttpClient();
@@ -130,7 +134,6 @@ public class EnumSubsetCasIntegrationTest {
             }
             """;
 
-        // 1. Publish Exclusive Subset (:TestableEnv)
         HttpResponse<String> resp1 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + exclSchemaName))
@@ -141,7 +144,6 @@ public class EnumSubsetCasIntegrationTest {
         );
         assertEquals(201, resp1.statusCode(), "Exclusive subset publication must return HTTP 201: " + resp1.body());
 
-        // 2. Publish Inclusive Subset (:PreReleaseEnv)
         HttpResponse<String> resp2 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + inclSchemaName))
@@ -152,7 +154,6 @@ public class EnumSubsetCasIntegrationTest {
         );
         assertEquals(201, resp2.statusCode(), "Inclusive subset publication must return HTTP 201: " + resp2.body());
 
-        // 3. Compute expected AST hashes via StvnSchemaFlattener + SHA-256
         String shape1 = StvnSchemaFlattener.flatten(Map.of(exclSchemaName, exclText), exclSchemaName);
         String shape2 = StvnSchemaFlattener.flatten(Map.of(inclSchemaName, inclText), inclSchemaName);
 
@@ -161,7 +162,6 @@ public class EnumSubsetCasIntegrationTest {
 
         assertNotEquals(hash1, hash2, "Parent and sibling subsets must produce divergent CAS hashes");
 
-        // 4. Verify distinct physical CAS files exist on disk in 2/64 layout
         byte[] read1 = casStorage.read(hash1);
         byte[] read2 = casStorage.read(hash2);
 
@@ -169,7 +169,6 @@ public class EnumSubsetCasIntegrationTest {
         assertNotNull(read2, "CAS storage must contain inclusive subset envelope for hash: " + hash2);
         assertNotEquals(new String(read1, StandardCharsets.UTF_8), new String(read2, StandardCharsets.UTF_8));
 
-        // 5. Verify raw retrieval endpoint GET /api/v1/schemas/cas/{hash}
         HttpResponse<String> rawResp1 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + hash1))
@@ -216,7 +215,6 @@ public class EnumSubsetCasIntegrationTest {
             }
             """;
 
-        // Publish root enum
         HttpResponse<String> rootResp = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + rootSchemaName))
@@ -227,7 +225,6 @@ public class EnumSubsetCasIntegrationTest {
         );
         assertEquals(201, rootResp.statusCode());
 
-        // Verify root schema hash != subset schema hash
         String rootShape = StvnSchemaFlattener.flatten(Map.of(rootSchemaName, rootEnumText), rootSchemaName);
         String subsetShape = StvnSchemaFlattener.flatten(Map.of(subsetSchemaName, subsetText), subsetSchemaName);
 

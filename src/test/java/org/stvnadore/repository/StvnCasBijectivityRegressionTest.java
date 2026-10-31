@@ -11,15 +11,22 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.stvnadore.core.StvnCompilationResult;
+import org.stvnadore.core.StvnCompiler;
+import org.stvnadore.core.StvnParserConfig;
 import org.stvnadore.core.StvnSchemaFlattener;
+import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.core.binary.SchemaIdentityStrategy;
 import org.stvnadore.core.binary.StvnBinaryDecoder;
+import org.stvnadore.core.ir.StvnDocument;
+import org.stvnadore.core.ir.StvnDocumentKind;
 import org.stvnadore.repository.edge.SchemaPublishHandler;
 import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
 import org.stvnadore.repository.infrastructure.DatabaseInitializer;
 import org.stvnadore.repository.infrastructure.FileSystemCasStorage;
 import org.stvnadore.repository.infrastructure.JdbcIndexRepository;
 import org.stvnadore.repository.ports.CasStoragePort;
+import org.stvnadore.repository.support.StvnBinaryTestFixtures;
 
 import java.io.IOException;
 import java.net.URI;
@@ -27,7 +34,6 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,7 +41,6 @@ import java.nio.file.Paths;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.Statement;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -49,6 +54,7 @@ import java.util.zip.CRC32C;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -56,8 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Comprehensive integration regression test suite verifying the STVN Nominal Bijectivity Invariant
- * ($1:1$ Law), Modern Canonical Types (MCT 2.0.0) CAS preimage divergence, pre-write conflict rejection
- * disk invariance, Strategy 0x7 binary wire content negotiation, and diamond include resolution.
+ * ($1:1$ Law), STVN 2.0.0 CAS preimage divergence, pre-write conflict rejection disk invariance,
+ * Strategy 0x08 (.stvn_bd) binary wire content negotiation, and diamond include resolution.
  */
 @NullMarked
 public class StvnCasBijectivityRegressionTest {
@@ -91,7 +97,7 @@ public class StvnCasBijectivityRegressionTest {
         var engine = new SimpleSchemaRepositoryEngine(casStorage, indexRepo, catalogCache);
         var handler = new SchemaPublishHandler(engine, casStorage);
 
-        app = Javalin.create(cfg -> cfg.http.maxRequestSize = 32_000_000L).start(0);
+        app = Javalin.create(cfg -> cfg.http.maxRequestSize = StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + 1_048_576L).start(0);
         handler.configureRoutes(app);
         port = app.port();
         httpClient = HttpClient.newHttpClient();
@@ -99,9 +105,10 @@ public class StvnCasBijectivityRegressionTest {
 
     @BeforeEach
     void resetState() throws Exception {
-        // Clear database records
+        // Clear database records respecting foreign-key dependency order
         try (Connection conn = dataSource.getConnection();
              Statement stmt = conn.createStatement()) {
+            stmt.execute("DELETE FROM schema_symbol_catalog");
             stmt.execute("DELETE FROM schema_source_audit");
             stmt.execute("DELETE FROM version_catalog");
         }
@@ -142,27 +149,23 @@ public class StvnCasBijectivityRegressionTest {
     }
 
     @Test
-    @DisplayName("BIJECT-01: Bijective CAS lookups across MCT 2.0.0 types (sized ints, temporal scales/modes, sized strings)")
+    @DisplayName("BIJECT-01: Bijective CAS lookups across STVN 2.0.0 types (sized ints, temporal scales/modes, sized strings)")
     void testBijectiveCasLookupsAcrossModernCanonicalTypes() throws Exception {
         Map<String, String> schemas = Map.ofEntries(
-            // Sized Integers
             Map.entry("schema_int_16.stvn_d", "{\n  :meta {\n    #name \"schema_int_16\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Val { #size 16 } :Int\n  }\n}"),
             Map.entry("schema_int_64.stvn_d", "{\n  :meta {\n    #name \"schema_int_64\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Val { #size 64 } :Int\n  }\n}"),
             Map.entry("schema_int_bare.stvn_d", "{\n  :meta {\n    #name \"schema_int_bare\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Val :Int\n  }\n}"),
             Map.entry("schema_int_unsigned_48.stvn_d", "{\n  :meta {\n    #name \"schema_int_unsigned_48\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Val { #unsigned #size 48 } :Int\n  }\n}"),
 
-            // Temporal Scales
             Map.entry("schema_time_s.stvn_d", "{\n  :meta {\n    #name \"schema_time_s\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Ts { #s } :TimeEpoch\n  }\n}"),
             Map.entry("schema_time_ms.stvn_d", "{\n  :meta {\n    #name \"schema_time_ms\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Ts { #ms } :TimeEpoch\n  }\n}"),
             Map.entry("schema_time_us.stvn_d", "{\n  :meta {\n    #name \"schema_time_us\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Ts { #us } :TimeEpoch\n  }\n}"),
             Map.entry("schema_time_ns.stvn_d", "{\n  :meta {\n    #name \"schema_time_ns\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Ts { #ns } :TimeEpoch\n  }\n}"),
 
-            // Temporal Modes
             Map.entry("schema_dt_offset.stvn_d", "{\n  :meta {\n    #name \"schema_dt_offset\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Dt { #offset } :DateTime\n  }\n}"),
             Map.entry("schema_dt_zoned.stvn_d", "{\n  :meta {\n    #name \"schema_dt_zoned\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Dt { #zoned } :DateTime\n  }\n}"),
             Map.entry("schema_dt_audited.stvn_d", "{\n  :meta {\n    #name \"schema_dt_audited\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Dt { #audited } :DateTime\n  }\n}"),
 
-            // Sized Strings
             Map.entry("schema_str_bounded.stvn_d", "{\n  :meta {\n    #name \"schema_str_bounded\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Str { #minSize 1 #maxSize 20 } :String\n  }\n}"),
             Map.entry("schema_str_bare.stvn_d", "{\n  :meta {\n    #name \"schema_str_bare\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :Str :String\n  }\n}")
         );
@@ -187,7 +190,6 @@ public class StvnCasBijectivityRegressionTest {
             assertNotNull(casHash);
             assertEquals(64, casHash.length());
 
-            // Verify expected hash matches StvnSchemaFlattener + SHA-256
             String shape = StvnSchemaFlattener.flatten(Map.of(name, source), name);
             byte[] expectedHashBytes = MessageDigest.getInstance("SHA-256").digest(shape.getBytes(StandardCharsets.UTF_8));
             String expectedHash = HexFormat.of().formatHex(expectedHashBytes);
@@ -196,12 +198,10 @@ public class StvnCasBijectivityRegressionTest {
             publishedHashes.put(name, casHash);
         }
 
-        // Invariant 1: Mutually distinct CAS hashes (No preimage semantic collapse)
         Set<String> distinctHashes = new HashSet<>(publishedHashes.values());
         assertEquals(schemas.size(), distinctHashes.size(),
             "All schemas must produce mutually distinct CAS hashes (no collisions across 2.0.0 types)");
 
-        // Invariant 2: Concurrent persistence and exact retrieval via GET /api/v1/schemas/cas/{hash}
         for (Map.Entry<String, String> entry : schemas.entrySet()) {
             String name = entry.getKey();
             String source = entry.getValue();
@@ -217,7 +217,6 @@ public class StvnCasBijectivityRegressionTest {
             assertEquals(200, getResponse.statusCode(), "Failed to retrieve CAS hash for " + name);
             assertEquals(source.trim(), getResponse.body().trim(), "Retrieved content must match original source for " + name);
 
-            // Invariant 3: Physical CAS file exists in 2/64 layout (<hash[0..2]>/<full_hash_64>.cas.stvn)
             Path shardedFile = tempCasRoot.resolve(casHash.substring(0, 2)).resolve(casHash + ".stvn_cas.stvn");
             assertTrue(Files.exists(shardedFile), "Physical CAS envelope must exist at 2/64 path for " + name);
         }
@@ -244,7 +243,6 @@ public class StvnCasBijectivityRegressionTest {
             }
             """;
 
-        // 1. Initial canonical publication
         HttpRequest req1 = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + canonicalName))
             .header("Content-Type", "application/stvn")
@@ -254,14 +252,12 @@ public class StvnCasBijectivityRegressionTest {
         HttpResponse<String> res1 = httpClient.send(req1, HttpResponse.BodyHandlers.ofString());
         assertEquals(201, res1.statusCode(), "Canonical publication must return 201 Created");
 
-        // Count physical CAS files on disk
         long baselineCount;
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             baselineCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
         }
         assertEquals(1L, baselineCount, "Exactly 1 CAS file must exist after initial publication");
 
-        // 2. Attempt Alias publication (identical content under new nominal schema name)
         HttpRequest reqAlias = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + aliasName))
             .header("Content-Type", "application/stvn")
@@ -273,14 +269,12 @@ public class StvnCasBijectivityRegressionTest {
         assertTrue(resAlias.body().contains("already registered under schema") || resAlias.body().contains("Conflict"),
             "Response must report alias conflict: " + resAlias.body());
 
-        // Invariant: Physical CAS storage must remain completely invariant (zero writes)
         long afterAliasCount;
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             afterAliasCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
         }
         assertEquals(baselineCount, afterAliasCount, "Alias conflict must NEVER persist a duplicate or orphaned CAS envelope");
 
-        // 3. Attempt Mutation publication (different content under existing nominal schema name)
         String mutatedSource = """
             {
               :meta {
@@ -308,7 +302,6 @@ public class StvnCasBijectivityRegressionTest {
         assertTrue(resMutation.body().contains("already exists with hash") || resMutation.body().contains("Mutations are prohibited"),
             "Response must report schema mutation conflict: " + resMutation.body());
 
-        // Invariant: Physical CAS storage must still remain completely invariant
         long afterMutationCount;
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             afterMutationCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
@@ -317,8 +310,8 @@ public class StvnCasBijectivityRegressionTest {
     }
 
     @Test
-    @DisplayName("BIJECT-03: Strategy 0x7 (0x87) binary wire content negotiation and binary blob passthrough")
-    void testStrategy0x7BinaryContentNegotiationAndPassthrough() throws Exception {
+    @DisplayName("BIJECT-03: Strategy 0x08 (0x88) .stvn_bd binary wire content negotiation, Strategy 0x07 ingress rejection, and binary round-trip")
+    void testStrategy0x08BinaryContentNegotiationAndRoundTrip() throws Exception {
         String schemaName = "DeviceTelemetry.stvn_d";
         String schemaSource = """
             {
@@ -333,8 +326,7 @@ public class StvnCasBijectivityRegressionTest {
                   :Reading { #exact } :Float
                 }
               }
-            }
-            """;
+            }""";
 
         // 1. Publish schema via text endpoint
         HttpRequest pubReq = HttpRequest.newBuilder()
@@ -348,7 +340,6 @@ public class StvnCasBijectivityRegressionTest {
 
         JsonNode json = objectMapper.readTree(pubRes.body());
         String casHash = json.get("casHash").asText();
-        byte[] expectedHashBytes = HexFormat.of().parseHex(casHash);
 
         // 2. Fetch CAS payload requesting binary wire envelope Accept: application/stvn-bin
         HttpRequest binReq = HttpRequest.newBuilder()
@@ -363,50 +354,49 @@ public class StvnCasBijectivityRegressionTest {
             "Content-Type header must indicate application/stvn-bin");
 
         byte[] wireBytes = binRes.body();
-        assertTrue(wireBytes.length >= 41, "Binary payload must include 5-byte header, 32-byte hash, payload, and 4-byte CRC-32C trailer");
+        assertTrue(wireBytes.length >= 20, "Binary payload must include 5-byte header, Byte 5 meta, SelfDescribingSchema, payload, and CRC-32C trailer");
 
-        // Verify Magic Bytes 'S', 'T', 'V', 'N'
         assertEquals((byte) 'S', wireBytes[0]);
         assertEquals((byte) 'T', wireBytes[1]);
         assertEquals((byte) 'V', wireBytes[2]);
         assertEquals((byte) 'N', wireBytes[3]);
+        assertEquals((byte) 0x88, wireBytes[4], "Control byte must be 0x88 (Strategy 0x08 SelfDescribingSchema with CRC-32C trailer)");
 
-        // Verify Strategy 0x7 Control Byte (0x87: Bit 7 set = CRC-32C trailer, identityCode = 7)
-        assertEquals((byte) 0x87, wireBytes[4], "Control byte must be 0x87 (Strategy 0x7 ExplicitSha256 with CRC-32C trailer)");
-
-        // Verify embedded 32-byte SHA-256 CAS address (offset 6 after Byte 5 MetaControlByte)
-        byte[] embeddedHash = Arrays.copyOfRange(wireBytes, 6, 38);
-        assertArrayEquals(expectedHashBytes, embeddedHash, "Embedded 32-byte hash must match schema CAS address");
-
-        // 3. Verify decoding via StvnBinaryDecoder.openStrict
-        ByteBuffer buffer = ByteBuffer.wrap(wireBytes);
-        StvnBinaryDecoder.RootPointer root = StvnBinaryDecoder.openStrict(
-            buffer,
-            new SchemaIdentityStrategy.ExplicitSha256(expectedHashBytes)
-        );
-        assertNotNull(root, "RootPointer must be successfully decoded");
+        // 3. Verify pure-IR decoding via StvnBinaryDecoder.open and StvnCompiler.compile
+        StvnBinaryDecoder.RootPointer root = StvnBinaryDecoder.open(ByteBuffer.wrap(wireBytes));
+        assertNotNull(root);
         assertTrue(root.context().identityStrategy().isPresent());
-        assertInstanceOf(SchemaIdentityStrategy.ExplicitSha256.class, root.context().identityStrategy().get());
+        SchemaIdentityStrategy.SelfDescribingSchema selfStrategy =
+            assertInstanceOf(SchemaIdentityStrategy.SelfDescribingSchema.class, root.context().identityStrategy().get());
+        assertEquals(schemaSource, selfStrategy.schemaSourceText());
+
+        StvnCompilationResult<StvnDocument> compiledWire = StvnCompiler.compile(
+            wireBytes,
+            "DeviceTelemetry.stvn_bd",
+            StvnParserConfig.DEFAULT
+        );
+        assertFalse(compiledWire.hasErrors(), "Retrieved .stvn_bd frame must compile cleanly: " + compiledWire.diagnostics());
+        assertEquals(StvnDocumentKind.DEFS, compiledWire.document().orElseThrow().requireMeta().kind().orElseThrow());
 
         // 4. Verify Strategy 0x7 binary artifact upload is rejected with HTTP 422 under Strategy 0x8 whitelist
-        byte[] distinctHashBytes = new byte[32];
-        Arrays.fill(distinctHashBytes, (byte) 0xAA);
-        byte[] artifactBytes = wireBytes.clone();
-        System.arraycopy(distinctHashBytes, 0, artifactBytes, 6, 32);
-
-        // Recalculate CRC-32C trailer for artifactBytes
+        byte[] strategy0x7Bytes = new byte[]{
+            'S', 'T', 'V', 'N',
+            (byte) 0x87,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0
+        };
         CRC32C crc = new CRC32C();
-        crc.update(artifactBytes, 0, artifactBytes.length - 4);
+        crc.update(strategy0x7Bytes, 0, strategy0x7Bytes.length - 4);
         int crcVal = (int) crc.getValue();
-        artifactBytes[artifactBytes.length - 4] = (byte) (crcVal & 0xFF);
-        artifactBytes[artifactBytes.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
-        artifactBytes[artifactBytes.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
-        artifactBytes[artifactBytes.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
+        strategy0x7Bytes[strategy0x7Bytes.length - 4] = (byte) (crcVal & 0xFF);
+        strategy0x7Bytes[strategy0x7Bytes.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
+        strategy0x7Bytes[strategy0x7Bytes.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
+        strategy0x7Bytes[strategy0x7Bytes.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
 
-        String artifactName = "telemetry_artifact.stvn_bd";
         HttpRequest uploadReq = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/" + artifactName))
-            .POST(HttpRequest.BodyPublishers.ofByteArray(artifactBytes))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/telemetry_artifact.stvn_bd"))
+            .POST(HttpRequest.BodyPublishers.ofByteArray(strategy0x7Bytes))
             .build();
 
         HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
@@ -427,9 +417,8 @@ public class StvnCasBijectivityRegressionTest {
                   :Reading { #exact } :Float
                 }
               }
-            }
-            """;
-        byte[] valid0x8Payload = createBinarySchemaPayload("BinaryDeviceTelemetry", "iot", binarySchemaText, true, 0, 0);
+            }""";
+        byte[] valid0x8Payload = StvnBinaryTestFixtures.encodeSelfDescribingDefs("BinaryDeviceTelemetry.stvn_bd", binarySchemaText);
 
         HttpRequest firstUploadReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/BinaryDeviceTelemetry.stvn_bd"))
@@ -453,7 +442,7 @@ public class StvnCasBijectivityRegressionTest {
         JsonNode idempJson = objectMapper.readTree(idempUploadRes.body());
         assertEquals(binaryCasHash, idempJson.get("casHash").asText(), "Canonical CAS hash of idempotent upload must match");
 
-        // 6. Verify distinct Strategy 0x8 binary schema upload returns HTTP 201 and roundtrips
+        // 6. Verify distinct Strategy 0x8 binary schema upload returns HTTP 201 and round-trips byte-for-byte
         String distinctSchema = """
             {
               :meta {
@@ -466,13 +455,11 @@ public class StvnCasBijectivityRegressionTest {
                   :SensorId { #unsigned #size 64 } :Int
                 }
               }
-            }
-            """;
-        byte[] distinctPayload = createBinarySchemaPayload("SensorTelemetry", "iot", distinctSchema, true, 0, 0);
+            }""";
+        byte[] distinctPayload = StvnBinaryTestFixtures.encodeSelfDescribingDefs("SensorTelemetry.stvn_bd", distinctSchema);
 
-        String distinctName = "SensorTelemetry.stvn_bd";
         HttpRequest uploadDistinctReq = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/" + distinctName))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/SensorTelemetry.stvn_bd"))
             .POST(HttpRequest.BodyPublishers.ofByteArray(distinctPayload))
             .build();
 
@@ -482,7 +469,6 @@ public class StvnCasBijectivityRegressionTest {
         JsonNode distinctJson = objectMapper.readTree(uploadDistinctRes.body());
         String distinctCasHash = distinctJson.get("casHash").asText();
 
-        // Retrieve raw binary artifact from CAS endpoint with Accept: application/stvn-bin
         HttpRequest fetchArtifactReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + distinctCasHash))
             .header("Accept", "application/stvn-bin")
@@ -492,7 +478,7 @@ public class StvnCasBijectivityRegressionTest {
         HttpResponse<byte[]> fetchArtifactRes = httpClient.send(fetchArtifactReq, HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(200, fetchArtifactRes.statusCode());
         assertTrue(fetchArtifactRes.headers().firstValue("Content-Type").orElse("").contains("application/stvn-bin"));
-        assertArrayEquals(distinctPayload, fetchArtifactRes.body(), "Stored binary artifact must be streamed back byte-for-byte");
+        assertArrayEquals(distinctPayload, fetchArtifactRes.body(), "On-demand Strategy 0x08 binary frame must match canonical encoding byte-for-byte");
     }
 
     @Test
@@ -551,7 +537,7 @@ public class StvnCasBijectivityRegressionTest {
               :meta {
                 #name "DiamondAggregate"
                 #domain "diamond"
-                #kind #DEFS
+                #kind #DEFS_INCLUDE
               }
               :defs {
                 :include [ "B.stvn_di" "C.stvn_di" ]
@@ -569,7 +555,6 @@ public class StvnCasBijectivityRegressionTest {
             "A.stvn_di", aSource
         );
 
-        // 1. Flatten diamond dependency graph
         String flattened = StvnSchemaFlattener.flatten(workspace, "A.stvn_di");
         assertNotNull(flattened);
         assertTrue(flattened.contains(":com/example/diamond/core/EntityId"));
@@ -578,7 +563,6 @@ public class StvnCasBijectivityRegressionTest {
         assertTrue(flattened.contains(":com/example/diamond/right/RightPayload"));
         assertTrue(flattened.contains(":com/example/diamond/root/DiamondAggregate"));
 
-        // 2. Publish flattened modular schema to repository
         String publishedName = "DiamondAggregate.stvn_d";
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + publishedName))
@@ -594,7 +578,6 @@ public class StvnCasBijectivityRegressionTest {
         assertNotNull(casHash);
         assertEquals(64, casHash.length());
 
-        // 3. Retrieve raw text
         HttpRequest getReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + casHash))
             .header("Accept", "application/stvn")
@@ -605,7 +588,7 @@ public class StvnCasBijectivityRegressionTest {
         assertEquals(200, getRes.statusCode());
         assertEquals(flattened.trim(), getRes.body().trim());
 
-        // 4. Retrieve binary Strategy 0x7 envelope
+        // Retrieve on-demand Strategy 0x08 .stvn_bd binary definitions frame
         HttpRequest binReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + casHash))
             .header("Accept", "application/stvn-bin")
@@ -615,14 +598,15 @@ public class StvnCasBijectivityRegressionTest {
         HttpResponse<byte[]> binRes = httpClient.send(binReq, HttpResponse.BodyHandlers.ofByteArray());
         assertEquals(200, binRes.statusCode());
         byte[] bytes = binRes.body();
-        assertEquals((byte) 0x87, bytes[4]);
+        assertEquals((byte) 0x88, bytes[4]);
 
-        byte[] expectedHashBytes = HexFormat.of().parseHex(casHash);
-        StvnBinaryDecoder.RootPointer root = StvnBinaryDecoder.openStrict(
-            ByteBuffer.wrap(bytes),
-            new SchemaIdentityStrategy.ExplicitSha256(expectedHashBytes)
+        StvnCompilationResult<StvnDocument> decodedDiamond = StvnCompiler.compile(
+            bytes,
+            "DiamondAggregate.stvn_bd",
+            StvnParserConfig.DEFAULT
         );
-        assertNotNull(root);
+        assertFalse(decodedDiamond.hasErrors(), "Decoded diamond .stvn_bd must compile cleanly: " + decodedDiamond.diagnostics());
+        assertTrue(decodedDiamond.document().orElseThrow().defs().findType(":com/example/diamond/root/DiamondAggregate").isPresent());
     }
 
     @Test
@@ -658,7 +642,6 @@ public class StvnCasBijectivityRegressionTest {
             }
             """;
 
-        // Publish Tenant Alpha
         HttpResponse<String> resA = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/tenant_alpha.stvn_d"))
@@ -670,7 +653,6 @@ public class StvnCasBijectivityRegressionTest {
         assertEquals(201, resA.statusCode(), "Tenant alpha publish failed: " + resA.body());
         String hashA = objectMapper.readTree(resA.body()).get("casHash").asText();
 
-        // Publish Tenant Beta
         HttpResponse<String> resB = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/tenant_beta.stvn_d"))
@@ -684,7 +666,6 @@ public class StvnCasBijectivityRegressionTest {
 
         assertNotEquals(hashA, hashB, "Distinct tenant namespaces must produce divergent CAS hashes");
 
-        // Both schemas can be independently resolved and retrieved
         HttpResponse<String> getA = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + hashA))
@@ -712,17 +693,11 @@ public class StvnCasBijectivityRegressionTest {
         record TestCase(String name, String cleanDefs, String tautDefs) {}
 
         List<TestCase> testCases = List.of(
-            // 1. Unsigned integer bounds
             new TestCase("uint_bound", ":Id { #unsigned #size 16 } :Int", ":Id { #unsigned #size 16 #minIncl 0 #maxExcl 65536 } :Int"),
-            // 2. Signed integer bounds
             new TestCase("sint_bound", ":Offset { #size 16 } :Int", ":Offset { #size 16 #minIncl -32768 #maxExcl 32768 } :Int"),
-            // 3. Bit-width defaults (signed :Int and unsigned :Int default to 32 bits)
             new TestCase("int_size32", ":Count :Int", ":Count { #size 32 } :Int"),
-            // 4. Float sizing default (continuous :Float defaults to 64-bit IEEE 754)
             new TestCase("flt_size64", ":Score :Float", ":Score { #size 64 } :Float"),
-            // 5. Container & String non-negative minimum size
             new TestCase("str_minsize", ":Label :String", ":Label { #minSize 0 } :String"),
-            // 6. Primitive default traits
             new TestCase("trait_defaults", ":Active :Boolean", ":Active { #equatable #TRUE #comparable #TRUE } :Boolean")
         );
 
@@ -731,7 +706,6 @@ public class StvnCasBijectivityRegressionTest {
             String cleanSource = "{\n  :meta {\n    #name \"" + tc.name() + "\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    " + tc.cleanDefs() + "\n  }\n}";
             String tautSource = "{\n  :meta {\n    #name \"" + tc.name() + "\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    " + tc.tautDefs() + "\n  }\n}";
 
-            // 1. Submit Clean Schema
             HttpRequest reqClean = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
                 .header("Content-Type", "application/stvn")
@@ -742,7 +716,6 @@ public class StvnCasBijectivityRegressionTest {
             JsonNode jsonClean = objectMapper.readTree(resClean.body());
             String hashClean = jsonClean.get("casHash").asText();
 
-            // 2. Submit Tautological Schema (Idempotent Collision)
             HttpRequest reqTaut = HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
                 .header("Content-Type", "application/stvn")
@@ -753,12 +726,11 @@ public class StvnCasBijectivityRegressionTest {
             JsonNode jsonTaut = objectMapper.readTree(resTaut.body());
             String hashTaut = jsonTaut.get("casHash").asText();
 
-            // Invariant 6 Proof: Bitwise identical CAS addresses
             assertEquals(hashClean, hashTaut, "CAS addresses must be identical under Invariant 6 for " + tc.name());
 
-            // Clear database and storage for next test case iteration
             try (Connection conn = dataSource.getConnection();
                  Statement stmt = conn.createStatement()) {
+                stmt.execute("DELETE FROM schema_symbol_catalog");
                 stmt.execute("DELETE FROM schema_source_audit");
                 stmt.execute("DELETE FROM version_catalog");
             }
@@ -770,38 +742,5 @@ public class StvnCasBijectivityRegressionTest {
                 }
             }
         }
-    }
-
-    private static byte[] createBinarySchemaPayload(String name, String domain, String schemaText, boolean validDefs, int typeOffset, int bodyOffset) {
-        byte[] textBytes = schemaText.getBytes(StandardCharsets.UTF_8);
-        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
-        byte[] domainBytes = domain.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer buf = ByteBuffer.allocate(512 + textBytes.length).order(ByteOrder.LITTLE_ENDIAN);
-        buf.put(new byte[]{'S', 'T', 'V', 'N', (byte) 0x88});
-        // Byte 5: MetaControlByte (KIND=#DEFS (0x01), HAS_NAME (0x04), HAS_DOMAIN (0x08) -> 0x0D)
-        buf.put((byte) 0x0D);
-        buf.put((byte) nameBytes.length);
-        buf.put(nameBytes);
-        buf.put((byte) domainBytes.length);
-        buf.put(domainBytes);
-        // Strategy 0x8 length prefix and text payload
-        buf.putInt(textBytes.length - 1);
-        buf.put(textBytes);
-        buf.put((byte) 0x00); // 1-byte offset flag
-        int payloadStart = buf.position();
-        int arenaOffset = payloadStart + 3;
-        buf.put((byte) (validDefs ? arenaOffset : 0));
-        buf.put((byte) typeOffset);
-        buf.put((byte) bodyOffset);
-        buf.put((byte) 0x42); // dummy defs payload byte at arenaOffset
-
-        int payloadLen = buf.position();
-        CRC32C crc = new CRC32C();
-        crc.update(ByteBuffer.wrap(buf.array(), 0, payloadLen));
-        buf.putInt((int) crc.getValue());
-
-        byte[] result = new byte[buf.position()];
-        System.arraycopy(buf.array(), 0, result, 0, result.length);
-        return result;
     }
 }

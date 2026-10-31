@@ -5,17 +5,25 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.stvnadore.core.StvnCompilationResult;
+import org.stvnadore.core.StvnCompiler;
+import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Optional;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class JdbcIndexRepositoryTest {
 
@@ -45,14 +53,35 @@ public class JdbcIndexRepositoryTest {
     }
 
     @Test
-    public void testSaveAndFindSuccess() throws SQLException {
-        String schemaName = "user-account";
-        String shapeSig = "{ :defs { :User :String } }";
-        String casHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        String sourceText = "schema User { name: String }";
+    public void testSaveAndFindSuccessWithPureIrDefsProjection() throws SQLException {
+        String schemaName = "user_account.identity.stvn_d";
+        String sourceText = """
+            {
+              :meta {
+                #name "user_account"
+                #domain "identity"
+                #kind #DEFS
+              }
+              :defs {
+                :AccountId { #unsigned #size 64 } :Int
+                :DisplayName { #minSize 1 #maxSize 128 } :String
+                #DEFAULT_QUOTA :AccountId 1000
+              }
+            }
+            """;
+        StvnCompilationResult<StvnDocument> compiled = StvnCompiler.compile(
+            sourceText,
+            schemaName,
+            StvnParserConfig.DEFAULT
+        );
+        assertFalse(compiled.hasErrors());
+        StvnDocument document = compiled.document().orElseThrow();
 
-        SchemaMetadata metadata = new SchemaMetadata(schemaName, shapeSig, casHash);
-        repository.save(metadata, sourceText);
+        String shapeSig = "{:meta{#name \"user_account\"#domain \"identity\"#kind #DEFS}:defs{:AccountId{#unsigned #size 64}:Int :DisplayName{#minSize 1 #maxSize 128}:String #DEFAULT_QUOTA :AccountId 1000}}";
+        String casHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        SchemaMetadata metadata = new SchemaMetadata(schemaName, shapeSig, casHash, "identity");
+        repository.save(metadata, sourceText, document.defs());
 
         assertTrue(repository.existsByHash(casHash));
 
@@ -66,66 +95,86 @@ public class JdbcIndexRepositoryTest {
         assertTrue(byName.isPresent());
         assertEquals(metadata, byName.get());
 
-        // Verify record in schema_source_audit table
+        // Verify record in schema_source_audit and schema_symbol_catalog tables
         try (Connection conn = dataSource.getConnection();
              Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery("SELECT schema_name, cas_hash, source_text FROM schema_source_audit WHERE schema_name = 'user-account'")) {
+             ResultSet rs = stmt.executeQuery("SELECT schema_name, cas_hash, source_text FROM schema_source_audit WHERE schema_name = 'user_account.identity.stvn_d'")) {
             assertTrue(rs.next());
             assertEquals(schemaName, rs.getString("schema_name"));
             assertEquals(casHash, rs.getString("cas_hash"));
             assertEquals(sourceText, rs.getString("source_text"));
         }
+
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement("SELECT COUNT(*) FROM schema_symbol_catalog WHERE schema_name = ?")) {
+            stmt.setString(1, schemaName);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next());
+                assertEquals(3, rs.getInt(1), "Must project 2 nominal types and 1 constant into schema_symbol_catalog");
+            }
+        }
     }
 
     @Test
-    public void testSaveDuplicateSchemaNameThrowsDuplicateIndexException() {
-        String schemaName = "duplicate-schema";
+    public void testSaveDuplicateSchemaNameThrowsDuplicateIndexExceptionAndRollsBack() throws SQLException {
+        String schemaName = "duplicate_schema.test.stvn_d";
         String hash1 = "1111111111111111111111111111111111111111111111111111111111111111";
         String hash2 = "2222222222222222222222222222222222222222222222222222222222222222";
+        String source1 = "{:meta{#name \"duplicate_schema\"#domain \"test\"#kind #DEFS}:defs{:FieldA :String}}";
+        String source2 = "{:meta{#name \"duplicate_schema\"#domain \"test\"#kind #DEFS}:defs{:FieldB :Int}}";
 
-        repository.save(new SchemaMetadata(schemaName, "sig1", hash1), "source 1");
+        repository.save(new SchemaMetadata(schemaName, source1, hash1, "test"), source1);
 
         assertThrows(DuplicateIndexException.class, () ->
-            repository.save(new SchemaMetadata(schemaName, "sig2", hash2), "source 2")
+            repository.save(new SchemaMetadata(schemaName, source2, hash2, "test"), source2)
         );
+
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM schema_source_audit WHERE schema_name = 'duplicate_schema.test.stvn_d'")) {
+            assertTrue(rs.next());
+            assertEquals(1, rs.getInt(1), "Rolled-back duplicate transaction must not leave orphaned audit rows");
+        }
     }
 
     @Test
     public void testSaveDuplicateCasHashThrowsDuplicateIndexException() {
         String hash = "3333333333333333333333333333333333333333333333333333333333333333";
+        String sourceA = "{:meta{#name \"schema_a\"#domain \"test\"#kind #DEFS}:defs{:Field :String}}";
+        String sourceB = "{:meta{#name \"schema_b\"#domain \"test\"#kind #DEFS}:defs{:Field :String}}";
 
-        repository.save(new SchemaMetadata("schema-a", "sig1", hash), "source a");
+        repository.save(new SchemaMetadata("schema_a.test.stvn_d", sourceA, hash, "test"), sourceA);
 
         assertThrows(DuplicateIndexException.class, () ->
-            repository.save(new SchemaMetadata("schema-b", "sig2", hash), "source b")
+            repository.save(new SchemaMetadata("schema_b.test.stvn_d", sourceB, hash, "test"), sourceB)
         );
     }
 
     @Test
     public void testExistsByHashNonExistentReturnsFalse() {
-        assertFalse(repository.existsByHash("nonexistent111111111111111111111111111111111111111111111111111111"));
+        assertFalse(repository.existsByHash("0000000000000000000000000000000000000000000000000000000000000000"));
     }
 
     @Test
     public void testFindByShapeNonExistentReturnsEmpty() {
-        Optional<SchemaMetadata> result = repository.findByShape("unknown", "unknown-sig");
+        Optional<SchemaMetadata> result = repository.findByShape("unknown.stvn_d", "{:meta{#name \"unknown\"#domain \"test\"#kind #DEFS}:defs{:X :Int}}");
         assertTrue(result.isEmpty());
     }
 
     @Test
     public void testFindBySchemaNameNonExistentReturnsEmpty() {
-        Optional<SchemaMetadata> result = repository.findBySchemaName("unknown");
+        Optional<SchemaMetadata> result = repository.findBySchemaName("unknown.stvn_d");
         assertTrue(result.isEmpty());
     }
 
     @Test
     public void testFindByCasHashExistingReturnsMetadata() {
-        String schemaName = "cas-hash-test";
-        String shapeSig = "{ :defs { :Foo :String } }";
+        String schemaName = "cas_hash_test.test.stvn_d";
+        String shapeSig = "{:meta{#name \"cas_hash_test\"#domain \"test\"#kind #DEFS}:defs{:Foo :String}}";
         String casHash = "4444444444444444444444444444444444444444444444444444444444444444";
-        SchemaMetadata metadata = new SchemaMetadata(schemaName, shapeSig, casHash);
+        SchemaMetadata metadata = new SchemaMetadata(schemaName, shapeSig, casHash, "test");
 
-        repository.save(metadata, "test source");
+        repository.save(metadata, shapeSig);
 
         Optional<SchemaMetadata> found = repository.findByCasHash(casHash);
         assertTrue(found.isPresent());
@@ -134,13 +183,13 @@ public class JdbcIndexRepositoryTest {
 
     @Test
     public void testSaveAndFindWithExplicitDomain() {
-        String schemaName = "order-event";
-        String shapeSig = "{ :defs { :Order :String } }";
+        String schemaName = "order_event.ecommerce.stvn_d";
+        String shapeSig = "{:meta{#name \"order_event\"#domain \"ecommerce\"#kind #DEFS}:defs{:Order :String}}";
         String casHash = "6666666666666666666666666666666666666666666666666666666666666666";
         String domain = "ecommerce";
         SchemaMetadata metadata = new SchemaMetadata(schemaName, shapeSig, casHash, domain);
 
-        repository.save(metadata, "source text");
+        repository.save(metadata, shapeSig);
 
         Optional<SchemaMetadata> byName = repository.findBySchemaName(schemaName);
         assertTrue(byName.isPresent());

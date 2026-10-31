@@ -31,3 +31,25 @@ CREATE TABLE IF NOT EXISTS schema_source_audit (
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_source_audit_hash ON schema_source_audit (cas_hash);
+
+-- Pure-IR Lossless Symbol & Constant Projection Catalog
+-- Stores arbitrary-precision numeric widths/values and tripartite DateTime/TimeEpoch facets as exact canonical TEXT
+-- to prevent 32-bit/64-bit SQL numeric or timestamp truncation (CPU-Bias-Free Expression Space).
+CREATE TABLE IF NOT EXISTS schema_symbol_catalog (
+    schema_name              VARCHAR(255) NOT NULL,
+    symbol_fqni              VARCHAR(512) NOT NULL,
+    symbol_category          VARCHAR(16)  NOT NULL,
+    root_kind                VARCHAR(64)  NOT NULL,
+    is_unsigned              BOOLEAN      NOT NULL DEFAULT FALSE,
+    is_exact_decimal         BOOLEAN      NOT NULL DEFAULT FALSE,
+    numeric_capacity_text    TEXT,
+    temporal_qualifier       VARCHAR(32),
+    iana_zone                VARCHAR(128),
+    exact_numeric_text       TEXT,
+    canonical_value_text     TEXT,
+    CONSTRAINT pk_schema_symbol_catalog PRIMARY KEY (schema_name, symbol_fqni),
+    CONSTRAINT fk_schema_symbol_catalog_schema FOREIGN KEY (schema_name)
+        REFERENCES version_catalog (schema_name) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);

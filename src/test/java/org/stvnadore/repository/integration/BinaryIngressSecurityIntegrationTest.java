@@ -1,13 +1,25 @@
 package org.stvnadore.repository.integration;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.javalin.Javalin;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.stvnadore.core.StvnCompilationResult;
+import org.stvnadore.core.StvnCompiler;
+import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.StvnVocabulary;
+import org.stvnadore.core.binary.SchemaIdentityStrategy;
+import org.stvnadore.core.binary.StvnBinaryEncoder;
+import org.stvnadore.core.ir.StvnDocument;
+import org.stvnadore.core.ir.StvnDocumentKind;
+import org.stvnadore.core.ir.StvnDocumentMeta;
 import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.edge.SchemaPublishHandler;
 import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
@@ -15,6 +27,7 @@ import org.stvnadore.repository.infrastructure.DatabaseInitializer;
 import org.stvnadore.repository.infrastructure.FileSystemCasStorage;
 import org.stvnadore.repository.infrastructure.JdbcIndexRepository;
 import org.stvnadore.repository.ports.CasStoragePort;
+import org.stvnadore.repository.support.StvnBinaryTestFixtures;
 
 import java.io.IOException;
 import java.net.URI;
@@ -22,24 +35,24 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Comparator;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Security perimeter integration test verifying zero-trust ingress stream verification.
- * Confirms that corrupted CRC-32C streams, truncated buffers, and sentinel 0x7 payloads
- * are rejected with HTTP 422 and never committed to storage.
+ * Security perimeter integration test verifying zero-trust binary ingress stream verification.
+ * Confirms that corrupted CRC-32C streams, truncated buffers, sentinel 0x7 payloads,
+ * non-DEFS frames, and spoofed Strategy 0x08 headers are rejected with HTTP 422 and never persisted.
  */
 @NullMarked
 public class BinaryIngressSecurityIntegrationTest {
@@ -50,6 +63,7 @@ public class BinaryIngressSecurityIntegrationTest {
     private static HikariDataSource dataSource = new HikariDataSource();
     private static CasStoragePort casStorage = new FileSystemCasStorage(tempCasRoot);
     private static HttpClient httpClient = HttpClient.newHttpClient();
+    private static final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeAll
     static void initAll() throws IOException {
@@ -72,13 +86,13 @@ public class BinaryIngressSecurityIntegrationTest {
         var engine = new SimpleSchemaRepositoryEngine(casStorage, indexRepo, catalogCache);
         var handler = new SchemaPublishHandler(engine, casStorage);
 
-        app = Javalin.create().start(0);
+        app = Javalin.create(cfg -> cfg.http.maxRequestSize = StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + 1_048_576L).start(0);
         handler.configureRoutes(app);
         port = app.port();
         httpClient = HttpClient.newHttpClient();
     }
 
-    @org.junit.jupiter.api.BeforeEach
+    @BeforeEach
     void cleanCasRoot() throws IOException {
         if (Files.exists(tempCasRoot)) {
             try (Stream<Path> stream = Files.walk(tempCasRoot)) {
@@ -121,7 +135,7 @@ public class BinaryIngressSecurityIntegrationTest {
         byte[] payload = Files.readAllBytes(tamperedFixture);
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/tampered_test"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/tampered_test.stvn_bd"))
             .header("Content-Type", "application/stvn-bin")
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
             .build();
@@ -132,7 +146,6 @@ public class BinaryIngressSecurityIntegrationTest {
         assertTrue(response.body().contains("CRC-32C trailer mismatch"),
             "Response body must report CRC-32C trailer mismatch: " + response.body());
 
-        // Verify Zero-Trust Invariant: Nothing committed to physical CAS storage
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             long casFileCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
             assertEquals(0, casFileCount, "Tampered payload must NEVER be persisted to CAS storage");
@@ -146,7 +159,7 @@ public class BinaryIngressSecurityIntegrationTest {
         byte[] payload = Files.readAllBytes(truncatedFixture);
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/truncated_test"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/truncated_test.stvn_bd"))
             .header("Content-Type", "application/stvn-bin")
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
             .build();
@@ -170,7 +183,7 @@ public class BinaryIngressSecurityIntegrationTest {
         byte[] payload = Files.readAllBytes(sentinelFixture);
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/sentinel_test"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/sentinel_test.stvn_bd"))
             .header("Content-Type", "application/stvn-bin")
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
             .build();
@@ -194,7 +207,7 @@ public class BinaryIngressSecurityIntegrationTest {
         byte[] payload = Files.readAllBytes(tamperedFixture);
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/dedicated_tampered_test"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/artifacts/binary/dedicated_tampered_test.stvn_bd"))
             .POST(HttpRequest.BodyPublishers.ofByteArray(payload))
             .build();
 
@@ -233,18 +246,12 @@ public class BinaryIngressSecurityIntegrationTest {
     void testStrategy0x7RejectedWithHttp422() throws Exception {
         byte[] payload = new byte[]{
             'S', 'T', 'V', 'N',
-            (byte) 0x87, // Control byte: CRC flag (0x80) + Strategy 0x7 (ExplicitSha256)
+            (byte) 0x87,
             0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 32B dummy SHA-256 hash
-            0, 0, 0, 0 // CRC trailer placeholder
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0
         };
-        CRC32C crc = new CRC32C();
-        crc.update(payload, 0, payload.length - 4);
-        int crcVal = (int) crc.getValue();
-        payload[payload.length - 4] = (byte) (crcVal & 0xFF);
-        payload[payload.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
-        payload[payload.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
-        payload[payload.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
+        appendCrc32c(payload);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/strat_0x7.stvn_bd"))
@@ -268,17 +275,11 @@ public class BinaryIngressSecurityIntegrationTest {
     void testStrategy0x1RejectedWithHttp422() throws Exception {
         byte[] payload = new byte[]{
             'S', 'T', 'V', 'N',
-            (byte) 0x81, // Control byte: CRC flag (0x80) + Strategy 0x1 (UuidV8Hash)
-            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 16B UUID
-            0, 0, 0, 0 // CRC trailer placeholder
+            (byte) 0x81,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0
         };
-        CRC32C crc = new CRC32C();
-        crc.update(payload, 0, payload.length - 4);
-        int crcVal = (int) crc.getValue();
-        payload[payload.length - 4] = (byte) (crcVal & 0xFF);
-        payload[payload.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
-        payload[payload.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
-        payload[payload.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
+        appendCrc32c(payload);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/strat_0x1.stvn_bd"))
@@ -297,17 +298,11 @@ public class BinaryIngressSecurityIntegrationTest {
     void testStrategy0xFRejectedWithHttp422() throws Exception {
         byte[] payload = new byte[]{
             'S', 'T', 'V', 'N',
-            (byte) 0x8F, // Control byte: CRC flag (0x80) + Strategy 0xF (Reserved)
+            (byte) 0x8F,
             0, 0, 0, 0, 0,
-            0, 0, 0, 0 // CRC trailer placeholder
+            0, 0, 0, 0
         };
-        CRC32C crc = new CRC32C();
-        crc.update(payload, 0, payload.length - 4);
-        int crcVal = (int) crc.getValue();
-        payload[payload.length - 4] = (byte) (crcVal & 0xFF);
-        payload[payload.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
-        payload[payload.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
-        payload[payload.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
+        appendCrc32c(payload);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/strat_0xF.stvn_bd"))
@@ -322,10 +317,10 @@ public class BinaryIngressSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("SEC-09: Valid Ephemeral Strategy 0x8 binary schema accepted and committed with HTTP 201")
+    @DisplayName("SEC-09: Valid Ephemeral Strategy 0x8 binary schema accepted and committed as canonical .stvn_cas.stvn envelope with HTTP 201")
     void testValidEphemeralStrategy0x8Accepted() throws Exception {
         String schemaText = "{\n  :meta {\n    #name \"valid_user\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :UserRecord {\n      #maxSize 100\n    } :String\n  }\n}";
-        byte[] binaryPayload = createBinarySchemaPayload("valid_user", "test", schemaText, true, 0, 0);
+        byte[] binaryPayload = StvnBinaryTestFixtures.encodeSelfDescribingDefs("valid_user.stvn_bd", schemaText);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/valid_user.stvn_bd"))
@@ -337,16 +332,41 @@ public class BinaryIngressSecurityIntegrationTest {
         assertEquals(201, response.statusCode(), "Valid binary payload must return HTTP 201: " + response.body());
 
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
-            long casFileCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
-            assertTrue(casFileCount > 0, "Valid payload must be persisted to CAS storage");
+            Path casFile = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).findFirst().orElseThrow();
+            String persistedText = Files.readString(casFile);
+            assertTrue(persistedText.contains("#domain \"stvn_cas\""),
+                "Binary upload must persist canonical textual .stvn_cas.stvn envelope rather than raw binary bytes");
         }
     }
 
     @Test
-    @DisplayName("SEC-10A: Gate 2 RootPointer table non-zero typeOffset rejected with HTTP 422")
-    void testGate2NonZeroTypeOffsetRejected() throws Exception {
-        String schemaText = "{\n  :meta {\n    #name \"type_nonzero\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :UserRecord :String\n  }\n}";
-        byte[] binaryPayload = createBinarySchemaPayload("type_nonzero", "test", schemaText, true, 1, 0);
+    @DisplayName("SEC-10A: Pure-IR Gate 2 rejects binary .stvn_bd frame embedding prohibited :type and :body sections with HTTP 422")
+    void testGate2BinaryDefsContainingTypeOrBodyRejected() throws Exception {
+        String illegalDefsWithTypeAndBody = """
+            {
+              :meta {
+                #name "type_nonzero"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :UserRecord :String
+              }
+              :type :UserRecord
+              :body "illegal_instance"
+            }
+            """;
+        var encoder = new StvnBinaryEncoder(
+            true,
+            new SchemaIdentityStrategy.SelfDescribingSchema(illegalDefsWithTypeAndBody),
+            true
+        );
+        ByteBuffer buf = encoder.encodeDefinitionsText(
+            illegalDefsWithTypeAndBody,
+            new StvnDocumentMeta(Optional.of("type_nonzero"), Optional.of("test"), Optional.of(StvnDocumentKind.DEFS))
+        );
+        byte[] binaryPayload = new byte[buf.remaining()];
+        buf.get(binaryPayload);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/type_nonzero.stvn_bd"))
@@ -357,8 +377,8 @@ public class BinaryIngressSecurityIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_MALFORMED_SCHEMA_IN_ENVELOPE"), "Must report ERR_MALFORMED_SCHEMA_IN_ENVELOPE: " + response.body());
-        assertTrue(response.body().contains("Top-level :type and :body sections are prohibited"), "Must prohibit :type section: " + response.body());
+        assertTrue(response.body().contains("E031") && response.body().contains("ERR_DOCUMENT_KIND_MISMATCH"),
+            "Must report E031 / ERR_DOCUMENT_KIND_MISMATCH: " + response.body());
 
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             long casFileCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
@@ -367,13 +387,24 @@ public class BinaryIngressSecurityIntegrationTest {
     }
 
     @Test
-    @DisplayName("SEC-10B: Gate 2 RootPointer table non-zero bodyOffset rejected with HTTP 422")
-    void testGate2NonZeroBodyOffsetRejected() throws Exception {
-        String schemaText = "{\n  :meta {\n    #name \"body_nonzero\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :UserRecord :String\n  }\n}";
-        byte[] binaryPayload = createBinarySchemaPayload("body_nonzero", "test", schemaText, true, 0, 1);
+    @DisplayName("SEC-10B: Pure-IR Gate 2 rejects binary #BODY (.stvn_b) instance frame uploaded as schema with HTTP 422")
+    void testGate2BinaryBodyInstanceFrameRejected() throws Exception {
+        String headerSchema = "{:meta{#name \"body_frame\"#domain \"test\"#kind #BODY}:defs{:UserRecord :String}:type :UserRecord}";
+        String bodyDoc = "{:meta{#name \"body_frame\"#domain \"test\"#kind #BODY}:defs{:UserRecord :String}:type :UserRecord :body \"alice\"}";
+        StvnCompilationResult<StvnDocument> compiledBody = StvnCompiler.compile(bodyDoc, "body_frame.stvn", StvnParserConfig.DEFAULT);
+        assertFalse(compiledBody.hasErrors());
+
+        var encoder = new StvnBinaryEncoder(
+            true,
+            new SchemaIdentityStrategy.SelfDescribingSchema(headerSchema),
+            true
+        );
+        ByteBuffer buf = encoder.encode(compiledBody.document().orElseThrow());
+        byte[] binaryPayload = new byte[buf.remaining()];
+        buf.get(binaryPayload);
 
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/body_nonzero.stvn_bd"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/body_frame.stvn_bd"))
             .header("Content-Type", "application/stvn-bin")
             .POST(HttpRequest.BodyPublishers.ofByteArray(binaryPayload))
             .build();
@@ -381,20 +412,29 @@ public class BinaryIngressSecurityIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_MALFORMED_SCHEMA_IN_ENVELOPE"), "Must report ERR_MALFORMED_SCHEMA_IN_ENVELOPE: " + response.body());
-        assertTrue(response.body().contains("Top-level :type and :body sections are prohibited"), "Must prohibit :body section: " + response.body());
+        assertTrue(response.body().contains("E031"), "Must reject #BODY frame with E031: " + response.body());
 
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             long casFileCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
-            assertEquals(0, casFileCount, "Invalid Gate 2 payload must NEVER be persisted to CAS storage");
+            assertEquals(0, casFileCount, "Binary #BODY instance must NEVER be persisted to schema CAS storage");
         }
     }
 
     @Test
-    @DisplayName("SEC-10C: Gate 2 RootPointer table zero defsOffset rejected fail-closed")
-    void testGate2ZeroDefsOffsetRejected() throws Exception {
-        String schemaText = "{\n  :meta {\n    #name \"defs_zero\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :UserRecord :String\n  }\n}";
-        byte[] binaryPayload = createBinarySchemaPayload("defs_zero", "test", schemaText, false, 0, 0);
+    @DisplayName("SEC-10C: Pure-IR Gate 2 rejects binary .stvn_bd lacking mandatory :defs section or spoofing Strategy 0x08 header")
+    void testGate2MissingDefsSectionAndHeaderSpoofingRejected() throws Exception {
+        String defsLessSchema = "{:meta{#name \"defs_zero\"#domain \"test\"#kind #DEFS}}";
+        var encoder = new StvnBinaryEncoder(
+            true,
+            new SchemaIdentityStrategy.SelfDescribingSchema(defsLessSchema),
+            true
+        );
+        ByteBuffer buf = encoder.encodeDefinitionsText(
+            defsLessSchema,
+            new StvnDocumentMeta(Optional.of("defs_zero"), Optional.of("test"), Optional.of(StvnDocumentKind.DEFS))
+        );
+        byte[] binaryPayload = new byte[buf.remaining()];
+        buf.get(binaryPayload);
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/defs_zero.stvn_bd"))
@@ -405,18 +445,19 @@ public class BinaryIngressSecurityIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
+        assertTrue(response.body().contains("E031"), "Missing :defs section must report E031: " + response.body());
 
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             long casFileCount = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
-            assertEquals(0, casFileCount, "Zero defs payload must NEVER be persisted to CAS storage");
+            assertEquals(0, casFileCount, "Definitions-less payload must NEVER be persisted to CAS storage");
         }
     }
 
     @Test
-    @DisplayName("SEC-11: Content negotiation returns transcoded UTF-8 text for application/stvn")
-    void testContentNegotiationStoredBinaryToText() throws Exception {
+    @DisplayName("SEC-11: Content negotiation serves unwrapped UTF-8 text for application/stvn and Strategy 0x08 .stvn_bd binary for application/stvn-bin")
+    void testContentNegotiationTextAndStrategy0x08BinaryRoundTrip() throws Exception {
         String schemaText = "{\n  :meta {\n    #name \"account_owner\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :AccountOwner :String\n  }\n}";
-        byte[] binaryPayload = createBinarySchemaPayload("account_owner", "test", schemaText, true, 0, 0);
+        byte[] binaryPayload = StvnBinaryTestFixtures.encodeSelfDescribingDefs("account_owner.stvn_bd", schemaText);
 
         HttpRequest uploadReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/account_owner.stvn_bd"))
@@ -425,12 +466,12 @@ public class BinaryIngressSecurityIntegrationTest {
             .build();
 
         HttpResponse<String> uploadRes = httpClient.send(uploadReq, HttpResponse.BodyHandlers.ofString());
-        assertEquals(201, uploadRes.statusCode());
+        assertEquals(201, uploadRes.statusCode(), "Binary schema upload failed: " + uploadRes.body());
 
-        com.fasterxml.jackson.databind.JsonNode json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(uploadRes.body());
+        JsonNode json = objectMapper.readTree(uploadRes.body());
         String casHash = json.get("casHash").asText();
 
-        // 1. Fetch requesting default / application/stvn text
+        // 1. Fetch requesting application/stvn text
         HttpRequest fetchTextReq = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/cas/" + casHash))
             .header("Accept", "application/stvn")
@@ -453,38 +494,23 @@ public class BinaryIngressSecurityIntegrationTest {
         assertEquals(200, binRes.statusCode());
         assertTrue(binRes.headers().firstValue("Content-Type").orElse("").contains("application/stvn-bin"));
         assertArrayEquals(binaryPayload, binRes.body());
+
+        StvnCompilationResult<StvnDocument> roundTrip = StvnCompiler.compile(
+            binRes.body(),
+            "account_owner.stvn_bd",
+            StvnParserConfig.DEFAULT
+        );
+        assertFalse(roundTrip.hasErrors());
+        assertTrue(roundTrip.document().orElseThrow().defs().findType(":AccountOwner").isPresent());
     }
 
-    private static byte[] createBinarySchemaPayload(String name, String domain, String schemaText, boolean validDefs, int typeOffset, int bodyOffset) {
-        byte[] textBytes = schemaText.getBytes(StandardCharsets.UTF_8);
-        byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
-        byte[] domainBytes = domain.getBytes(StandardCharsets.UTF_8);
-        ByteBuffer buf = ByteBuffer.allocate(512 + textBytes.length).order(ByteOrder.LITTLE_ENDIAN);
-        buf.put(new byte[]{'S', 'T', 'V', 'N', (byte) 0x88});
-        // Byte 5: MetaControlByte (KIND=#DEFS (0x01), HAS_NAME (0x04), HAS_DOMAIN (0x08) -> 0x0D)
-        buf.put((byte) 0x0D);
-        buf.put((byte) nameBytes.length);
-        buf.put(nameBytes);
-        buf.put((byte) domainBytes.length);
-        buf.put(domainBytes);
-        // Strategy 0x8 length prefix and text payload
-        buf.putInt(textBytes.length - 1);
-        buf.put(textBytes);
-        buf.put((byte) 0x00); // 1-byte offset flag
-        int payloadStart = buf.position();
-        int arenaOffset = payloadStart + 3;
-        buf.put((byte) (validDefs ? arenaOffset : 0));
-        buf.put((byte) typeOffset);
-        buf.put((byte) bodyOffset);
-        buf.put((byte) 0x42); // dummy defs payload byte at arenaOffset
-
-        int payloadLen = buf.position();
+    private static void appendCrc32c(byte[] payload) {
         CRC32C crc = new CRC32C();
-        crc.update(ByteBuffer.wrap(buf.array(), 0, payloadLen));
-        buf.putInt((int) crc.getValue());
-
-        byte[] result = new byte[buf.position()];
-        System.arraycopy(buf.array(), 0, result, 0, result.length);
-        return result;
+        crc.update(payload, 0, payload.length - 4);
+        int crcVal = (int) crc.getValue();
+        payload[payload.length - 4] = (byte) (crcVal & 0xFF);
+        payload[payload.length - 3] = (byte) ((crcVal >>> 8) & 0xFF);
+        payload[payload.length - 2] = (byte) ((crcVal >>> 16) & 0xFF);
+        payload[payload.length - 1] = (byte) ((crcVal >>> 24) & 0xFF);
     }
 }

@@ -1,16 +1,16 @@
 # STVN Schema Repository Server (`stvnadore-repository`)
 
-[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-1.3.1-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
+[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-2.0.0--SNAPSHOT-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
 [![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-blue.svg)](https://openjdk.org/projects/jdk/21/)
 [![Javalin Framework](https://img.shields.io/badge/Javalin-6.3.0-purple.svg)](https://javalin.io/)
-[![Storage Topology](https://img.shields.io/badge/Storage-2%2F62%20CAS%20Sharding-orange.svg)]()
+[![Storage Topology](https://img.shields.io/badge/Storage-2%2F64%20CAS%20Sharding-orange.svg)]()
 [![Null Safety](https://img.shields.io/badge/NullMarked-JSpecify%201.0.0-brightgreen.svg)]()
 
-Production Content-Addressable Storage (CAS) and Relational Schema Catalog service for Strongly Typed Value Notation (STVN). The server exposes a high-throughput, non-blocking REST API powered by Javalin 6 and Java 21 Virtual Threads, backed by PostgreSQL (or embedded H2) and a deterministic 2/62 filesystem CAS store.
+Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catalog service for Strongly Typed Value Notation (STVN) 2.0.0. The server exposes a high-throughput, non-blocking REST API powered by Javalin 6 and Java 21 Virtual Threads, backed by PostgreSQL (or embedded H2) and a deterministic 2/64 `.stvn_cas.stvn` filesystem CAS store.
 
 ---
 
-- Version: 1.3.1 - 2026.09.20
+- Version: 2.0.0-SNAPSHOT
 
 ---
 
@@ -22,23 +22,24 @@ Production Content-Addressable Storage (CAS) and Relational Schema Catalog servi
   * [REST API Specification](#rest-api-specification)
     * [Media Type Standard](#media-type-standard)
     * [1. Publish Schema (Dual-Mode Text or Binary)](#1-publish-schema-dual-mode-text-or-binary)
-      * [Response Status Codes:](#response-status-codes)
-      * [Example Request:](#example-request)
-      * [Example 201 Response Body:](#example-201-response-body)
-    * [2. Publish Binary Artifact (Dedicated Route)](#2-publish-binary-artifact-dedicated-route)
-      * [Response Status Codes:](#response-status-codes-1)
-      * [Example Request:](#example-request-1)
+      * [Response Status Codes](#response-status-codes)
+      * [Example Textual Request (`.stvn_d`)](#example-textual-request-stvn_d)
+      * [Example 201 Response Body](#example-201-response-body)
+    * [2. Publish Binary Definitions Artifact (Dedicated Route)](#2-publish-binary-definitions-artifact-dedicated-route)
+      * [Response Status Codes](#response-status-codes-1)
+      * [Example Binary Request (`.stvn_bd`)](#example-binary-request-stvn_bd)
     * [3. Lookup Schema by Shape Signature](#3-lookup-schema-by-shape-signature)
-      * [Example Request:](#example-request-2)
-    * [4. Retrieve Raw CAS Payload by Hash](#4-retrieve-raw-cas-payload-by-hash)
-      * [Example Request:](#example-request-3)
+      * [Example Request](#example-request)
+    * [4. Retrieve CAS Schema Payload by Hash (Text or On-Demand Binary)](#4-retrieve-cas-schema-payload-by-hash-text-or-on-demand-binary)
+      * [Example Requests](#example-requests)
     * [5. HTTP Error Mapping Taxonomy](#5-http-error-mapping-taxonomy)
   * [Zero-Trust Ingress Boundary Verification & Wire Governance](#zero-trust-ingress-boundary-verification--wire-governance)
-    * [Byte 4 Control Byte Layout](#byte-4-control-byte-layout)
+    * [Byte 4 Control Byte & Byte 5 MetaControlByte Layout](#byte-4-control-byte--byte-5-metacontrolbyte-layout)
     * [Hardware-Accelerated CRC-32C Verification](#hardware-accelerated-crc-32c-verification)
-  * [Storage & CAS Topology](#storage--cas-topology)
-    * [2/62 Sharding Layout](#262-sharding-layout)
-    * [Envelope Framing Format](#envelope-framing-format)
+  * [Storage, CAS Topology & Lossless Pure-IR Relational Projection](#storage-cas-topology--lossless-pure-ir-relational-projection)
+    * [2/64 Sharding Layout](#264-sharding-layout)
+    * [CAS Envelope Framing Format (`#domain "stvn_cas"`)](#cas-envelope-framing-format-domain-stvn_cas)
+    * [Lossless Pure-IR Symbol Projection (`schema_symbol_catalog`)](#lossless-pure-ir-symbol-projection-schema_symbol_catalog)
     * [Enum Subset CAS Hashing Invariants & Non-Collision Guarantees](#enum-subset-cas-hashing-invariants--non-collision-guarantees)
   * [Configuration & Environment Variables](#configuration--environment-variables)
   * [Building and Running](#building-and-running)
@@ -52,49 +53,46 @@ Production Content-Addressable Storage (CAS) and Relational Schema Catalog servi
     * [FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-core-to-an-apache-20-license)
     * [I'm not looking to win the lottery, I just don't want to work for free](#im-not-looking-to-win-the-lottery-i-just-dont-want-to-work-for-free)
 * [Version History](#version-history)
-  * [v1.3.1](#v131)
-  * [v1.3.0](#v130)
-  * [v1.2.0](#v120)
-  * [v1.1.1](#v111)
-  * [v1.1.0](#v110)
-  * [v1.0.2](#v102)
+  * [v2.0.0-SNAPSHOT](#v200-snapshot)
 <!-- TOC -->
 
 ---
 
 ## Architecture Overview
 
-The STVN Schema Repository separates content storage from relational query indexing:
+The STVN Schema Repository separates immutable content-addressable storage from lossless pure-IR relational indexing:
 
-1. **Content-Addressable Storage (CAS)**: Immutable schema sources are stored as enveloped `.stvn_cas` files sharded by their 32-byte SHA-256 hex digest (2-character directory prefix + 62-character filename).
-2. **Relational Version Catalog**: PostgreSQL/H2 tables (`version_catalog`, `schema_source_audit`) map human-readable schema names and structural shape signatures to cryptographic CAS hashes.
-3. **Virtual Thread Execution**: Every incoming HTTP request is dispatched on an unpinned Java 21 Virtual Thread.
-4. **Zero-Trust Ingress Boundary Verification**: The edge layer inspects binary payloads prior to persistence. The edge verifies magic bytes, enforces Byte 4 Bit 7 CRC-32C trailer integrity using hardware acceleration, and rejects Byte 4 Bits 6..4 Strategy Sentinel `0x7`.
-5. **Enum Subset Fingerprinting**: The compiler digests nominal enum subset views (`#filterIncl`, `#filterExcl`) into unique CAS addresses, preventing hash collisions with parent enums or sibling subsets.
-6. **Relational Projection Sweeper**: A background virtual thread periodically scans the CAS directory, recomputes AST hashes using `StvnSchemaHasher`, reconciles missing index entries, and isolates corrupt files to `.quarantine/`.
+1. **Clean-Sheet 2/64 Content-Addressable Storage (CAS)**: Immutable schema sources (both `.stvn_d` and `.stvn_bd` uploads) persist as canonical `#domain "stvn_cas"` `.stvn_cas.stvn` envelopes sharded by their 64-character lowercase SHA-256 hex digest (`<CAS_ROOT>/<prefix_2>/<full_hash_64>.stvn_cas.stvn`).
+2. **Pure-IR Compilation & Zero ANTLR CST Coupling**: All ingress validation and background reconciliation execute exclusively through `StvnCompiler.compile` and immutable `org.stvnadore.core.ir.*` records (`StvnDocument`, `StvnDefsCatalog`, `StvnDocumentMeta`, `StvnSchema`, `StvnValue`) with zero ANTLR CST, lexer, or parser coupling.
+3. **Lossless Relational Catalog**: PostgreSQL/H2 tables (`version_catalog`, `schema_source_audit`, `schema_symbol_catalog`) enforce the $1:1$ Nominal Bijectivity Invariant (`UNIQUE (cas_hash)`) and project `StvnDefsCatalog` nominal types and typed constants (`BigInteger`, `BigDecimal`, 128-bit `#ns` `:TimeEpoch`, tripartite `:DateTime`) without 32-bit or 64-bit SQL numeric or timestamp truncation.
+4. **Virtual Thread Execution**: Every incoming HTTP request executes on an unpinned Java 21 Virtual Thread.
+5. **Zero-Trust Binary Ingress & On-Demand Binary Retrieval**: The edge layer verifies 4-byte `"STVN"` magic headers, hardware-accelerated CRC-32C trailers, Byte 4 Strategy `0x8` (`SelfDescribingSchema`) framing, Byte 5 `MetaControlByte` `#DEFS` (`0b01`) identity, and header-versus-payload canonical equivalence, while serving Strategy `0x8` `.stvn_bd` binary frames on demand via `Accept: application/stvn-bin`.
+6. **Self-Healing Relational Projection Sweeper**: A background virtual thread scans 2/64 `.stvn_cas.stvn` envelopes, compiles outer envelopes under `StvnParserConfig.SYSTEM_DEFAULT` and inner schemas under `StvnParserConfig.DEFAULT`, verifies canonical SHA-256 digests, restores missing relational rows, and isolates corrupt files in `.quarantine/`.
 
 ```mermaid
 flowchart TD
-    Client["Client / IDE Plugin"] -->|" POST /api/v1/schemas/{name}\nPOST /api/v1/artifacts/binary/{name} "| Handler["SchemaPublishHandler\n(Virtual Threads)"]
-    Handler -->|Inspect Content - Type| Router{Payload Type?}
-    Router -->|Textual: application/stvn| Compiler["StvnCompiler.analyze()"]
-    Router -->|Binary: application/stvn - bin| Decoder["StvnBinaryDecoder.open()\n(CRC-32C + Strategy 0x7 Check)"]
-    Decoder -->|Corrupt CRC / Strategy 0x7| Reject["Reject: HTTP 422\n(Zero Disk Persistence)"]
-    Decoder -->|Valid Binary| Hasher["StvnSchemaHasher\n(SHA-256 AST Digest)"]
-    Compiler -->|Diagnostics Error| RejectDiag["Reject: HTTP 422"]
-    Compiler -->|Valid AST| Hasher
-    Hasher -->|Check Existing Name| Check{Existing Hash?}
-    Check -->|Same Hash| Idempotent["HTTP 200 OK"]
-    Check -->|Different Hash| Conflict["Reject: HTTP 409 Conflict"]
-    Check -->|New Hash| Persist["Write Envelope to CAS\n(2/62 Sharding: aa/bb...stvn_cas)"]
-    Persist -->|Index Metadata| DB[(PostgreSQL / H2\nversion_catalog)]
+    Client["Client or IDE Plugin"] -->|"POST /api/v1/schemas/{name}"| Handler["SchemaPublishHandler (Virtual Threads)"]
+    Handler -->|"Inspect Content-Type"| Router{"Payload Media Type?"}
+    Router -->|"application/stvn (.stvn_d)"| TextCompile["StvnCompiler.compile (StvnParserConfig.DEFAULT)"]
+    Router -->|"application/stvn-bin (.stvn_bd)"| BinDecode["StvnBinaryDecoder.open (CRC-32C + Strategy 0x8 + Byte 5 #DEFS)"]
+    BinDecode -->|"Corrupt Frame or Non-0x8 Strategy"| RejectFrame["Reject: HTTP 400 or 422 (Zero Disk Persistence)"]
+    BinDecode -->|"Valid Strategy 0x8 Frame"| BinCompile["StvnCompiler.compile (ByteBuffer + Outlined Equivalence Check)"]
+    TextCompile -->|"Accumulated Errors"| RejectDiag["Reject: HTTP 422 (CompileDiagnostic List E001-E040)"]
+    BinCompile -->|"Accumulated Errors"| RejectDiag
+    TextCompile -->|"Valid Pure-IR StvnDocument"| Flatten["StvnSchemaFlattener.flatten (SHA-256 Canonical Preimage)"]
+    BinCompile -->|"Valid Pure-IR StvnDocument"| Flatten
+    Flatten -->|"Check Nominal Bijectivity"| Check{"Catalog Precheck?"}
+    Check -->|"Same Name and Same Hash"| Idempotent["HTTP 200 OK (IdempotentCollision)"]
+    Check -->|"Name Mutation or Alias Collision"| Conflict["Reject: HTTP 409 Conflict"]
+    Check -->|"New Schema and New Hash"| Persist["Write Envelope to CAS (2/64: prefix_2/hash_64.stvn_cas.stvn)"]
+    Persist -->|"Project Metadata and Pure-IR Symbols"| DB["PostgreSQL or H2 (version_catalog, schema_source_audit, schema_symbol_catalog)"]
     DB --> Complete["HTTP 201 Created"]
 
     subgraph Background ["Background Virtual Thread"]
-        Sweeper["RelationalProjectionSweeper"] -->|Scan Files| CAS["FileSystemCasStorage"]
-        Sweeper -->|Recompute Hashes| Hasher
-        Sweeper -->|Reconcile| DB
-        Sweeper -->|Corrupt File / Hash Mismatch| Quarantine[".quarantine/"]
+        Sweeper["RelationalProjectionSweeper"] -->|"Scan 2/64 .stvn_cas.stvn"| CAS["FileSystemCasStorage"]
+        Sweeper -->|"Verify SYSTEM_DEFAULT and DEFAULT Pure IR"| Flatten
+        Sweeper -->|"Restore Missing Catalog and Symbol Rows"| DB
+        Sweeper -->|"Corrupt File or Hash Mismatch"| Quarantine[".quarantine/"]
     end
 ```
 
@@ -104,208 +102,234 @@ flowchart TD
 
 ### Media Type Standard
 
-Schema payload bodies must use the MIME Content-Type: `application/stvn` (for textual schemas) or `application/stvn-bin` / `application/octet-stream` (for binary schemas).
+Schema payload bodies use `application/stvn` (for textual `.stvn_d` schemas) or `application/stvn-bin` / `application/octet-stream` (for compiled `.stvn_bd` binary definitions frames).
 
 ---
 
 ### 1. Publish Schema (Dual-Mode Text or Binary)
 
-Stores and indexes a canonical STVN schema. Mutations to an existing schema name with a different cryptographic hash produce an `HTTP 409 Conflict`.
-
-The endpoint supports dual-mode content negotiation:
-
-* When `Content-Type: application/stvn` is supplied, the handler parses the request body as textual STVN source code.
-* When `Content-Type: application/stvn-bin` or `application/octet-stream` is supplied, the handler invokes the zero-trust binary verification pipeline.
+Validates, packages, and indexes a hermetic STVN 2.0.0 definitions schema (`.stvn_d` or `.stvn_bd`). Enforces CPU-bias-free perimeter bounds (`StvnVocabulary.DEFAULT_MAX_SIZE = 16,777,216` Unicode code points and `StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES = 67,108,864` UTF-8 bytes) and the $1:1$ Nominal Bijectivity Invariant.
 
 * **Method**: `POST`
 * **Path**: `/api/v1/schemas/{name}`
 * **Headers**: `Content-Type: application/stvn` OR `Content-Type: application/stvn-bin`
-* **Request Body**: Raw STVN schema source text OR compiled binary stream (`.stvn_b`).
+* **Request Body**: Raw STVN `.stvn_d` schema source text OR Strategy `0x8` compiled `.stvn_bd` binary definitions stream.
 
-#### Response Status Codes:
+#### Response Status Codes
 
-* `201 Created`: Schema successfully published and indexed.
-* `200 OK`: Idempotent publication (exact schema name and hash already exist).
+* `201 Created`: Schema validated, written to 2/64 CAS storage, and projected into `version_catalog`, `schema_source_audit`, and `schema_symbol_catalog`.
+* `200 OK`: Idempotent publication (exact schema name and canonical SHA-256 hash already registered, including `W003` tautological facet variants).
 * `202 Accepted`: CAS write succeeded; relational indexing deferred to background sweeper.
-* `400 Bad Request`: Empty binary payload or invalid STVN magic bytes.
-* `409 Conflict`: Schema name exists with a different hash. Mutations are prohibited.
+* `400 Bad Request`: Empty binary payload, invalid `"STVN"` magic header bytes, or unreadable binary header frame.
+* `409 Conflict`: Schema name already exists with a different hash (`SchemaConflict`), or CAS hash already exists under a different schema name (`AliasConflict`).
 * `415 Unsupported Media Type`: Request `Content-Type` is missing or unsupported.
-* `422 Unprocessable Entity`: STVN compilation diagnostics reported syntax/semantic errors, buffer size is under 9 bytes with CRC trailer enabled, CRC-32C checksum mismatch detected, or reserved strategy sentinel `0x7` detected.
+* `422 Unprocessable Entity`: Capacity overflow (`E012`), Gate 1 or Gate 2 violation, accumulated STVN 2.0.0 compiler diagnostics (`E001`–`E040`), CRC-32C trailer mismatch, or non-`0x8` binary strategy.
 
-#### Example Request:
+#### Example Textual Request (`.stvn_d`)
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/schemas/UserProfile \
+curl -X POST http://localhost:8080/api/v1/schemas/user_profile.crm.stvn_d \
   -H "Content-Type: application/stvn" \
-  --data-binary @user_profile.stvn_d
+  --data-binary @user_profile.crm.stvn_d
 ```
 
-#### Example 201 Response Body:
+Where `user_profile.crm.stvn_d` contains:
+
+```stvn
+{
+  :meta {
+    #name "user_profile"
+    #domain "crm"
+    #kind #DEFS
+  }
+  :defs {
+    :UserId { #unsigned #size 64 } :Int
+    :DisplayName { #minSize 1 #maxSize 128 } :String
+    :UserProfile :Tuple(:UserId :DisplayName)
+  }
+}
+```
+
+#### Example 201 Response Body
 
 ```json
 {
-  "schemaName": "UserProfile",
-  "shapeSignature": ":Tuple( { #size 64 } :Int { #minSize 1 } :String :Option( :String ) )",
-  "casHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  "schemaName": "user_profile.crm.stvn_d",
+  "shapeSignature": "{:meta{#name \"user_profile\"#domain \"crm\"#kind #DEFS}:defs{:DisplayName{#minSize 1 #maxSize 128}:String :UserId{#unsigned #size 64}:Int :UserProfile :Tuple(:UserId :DisplayName)}}",
+  "casHash": "4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890",
+  "domain": "crm"
 }
 ```
 
 ---
 
-### 2. Publish Binary Artifact (Dedicated Route)
+### 2. Publish Binary Definitions Artifact (Dedicated Route)
 
-Directly ingests and verifies compiled STVN binary payloads (`.stvn_b`). The route enforces zero-trust ingress stream verification prior to writing any data to CAS storage.
+Ingests and verifies Strategy `0x8` (`SelfDescribingSchema`) compiled STVN binary definitions frames (`.stvn_bd`). Persists canonical `.stvn_cas.stvn` envelopes to 2/64 CAS storage so textual and binary publications share identical SHA-256 CAS hashes and reconcile uniformly.
 
 * **Method**: `POST`
 * **Path**: `/api/v1/artifacts/binary/{name}`
 * **Headers**: `Content-Type: application/stvn-bin` (or `application/octet-stream`)
-* **Request Body**: Raw binary stream containing the 4-byte `"STVN"` magic header, Byte 4 control byte, payload body, and optional Little-Endian CRC-32C trailer.
+* **Request Body**: Strategy `0x8` `.stvn_bd` binary stream containing the 4-byte `"STVN"` magic header, Byte 4 control byte, Byte 5 `MetaControlByte` (`0b01` `#DEFS`), outlined definitions payload, and optional Little-Endian CRC-32C trailer.
 
-#### Response Status Codes:
+#### Response Status Codes
 
-* `201 Created`: Binary payload verified and stored in CAS.
-* `200 OK`: Idempotent publication (exact binary hash already registered).
-* `400 Bad Request`: Binary payload is empty (`0 bytes`) or magic header is corrupt.
-* `409 Conflict`: Schema name exists with a divergent CAS hash.
-* `422 Unprocessable Entity`: CRC-32C trailer verification failed, payload truncated below 9 bytes, or reserved strategy sentinel `0x7` detected. Fenced strings using legacy arrow syntax `"""->[TAG]` are permanently prohibited under Rule STR-04 / `E026`.
+* `201 Created`: Binary definitions frame verified, packaged into `.stvn_cas.stvn`, and indexed.
+* `200 OK`: Idempotent publication.
+* `400 Bad Request`: Binary payload is empty (`0 bytes`) or header framing is malformed.
+* `409 Conflict`: Schema name mutation or alias collision rejected.
+* `422 Unprocessable Entity`: CRC-32C trailer mismatch, Byte 4 non-`0x8` strategy, Byte 5 `#BODY` instance upload (`E031`), header-versus-outlined definitions divergence (`E028`), or STVN 2.0.0 semantic error.
 
-#### Example Request:
+#### Example Binary Request (`.stvn_bd`)
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/artifacts/binary/UserProfileBinary \
+curl -X POST http://localhost:8080/api/v1/artifacts/binary/user_profile.crm.stvn_bd \
   -H "Content-Type: application/stvn-bin" \
-  --data-binary @user_profile.stvn_b
+  --data-binary @user_profile.crm.stvn_bd
 ```
 
 ---
 
 ### 3. Lookup Schema by Shape Signature
 
-Queries metadata for a schema matching a specific nominal name and flattened structural shape signature.
+Queries catalog metadata for a registered schema matching a nominal name and flattened structural shape signature.
 
 * **Method**: `GET`
 * **Path**: `/api/v1/schemas/{name}/shapes/{signature}`
 * **Response Status Codes**:
-  * `200 OK`: Match found. Returns JSON metadata.
+  * `200 OK`: Match found. Returns JSON `SchemaMetadata`.
   * `404 Not Found`: No matching schema name and shape signature found.
 
-#### Example Request:
+#### Example Request
 
 ```bash
-curl -X GET "http://localhost:8080/api/v1/schemas/UserProfile/shapes/%3ATuple(%20%7B%20%23size%2064%20%7D%20%3AInt%20%7B%20%23minSize%201%20%7D%20%3AString%20)"
+curl -X GET "http://localhost:8080/api/v1/schemas/user_profile.crm.stvn_d/shapes/%7B%3Ameta%7B%23name%20%22user_profile%22%23domain%20%22crm%22%23kind%20%23DEFS%7D%3Adefs%7B%3AUserId%7B%23unsigned%20%23size%2064%7D%3AInt%7D%7D"
 ```
 
 ---
 
-### 4. Retrieve Raw CAS Payload by Hash
+### 4. Retrieve CAS Schema Payload by Hash (Text or On-Demand Binary)
 
-Fetches the immutable, raw STVN schema content directly by its 64-character SHA-256 CAS hash.
+Fetches an immutable schema by its 64-character lowercase SHA-256 CAS hash, supporting content negotiation for both textual `.stvn_d` source and Strategy `0x8` `.stvn_bd` binary definitions frames.
 
 * **Method**: `GET`
 * **Path**: `/api/v1/schemas/cas/{hash}`
+* **Headers**:
+  * `Accept: application/stvn` (default): Returns unwrapped UTF-8 `.stvn_d` schema source (`Content-Type: application/stvn`).
+  * `Accept: application/stvn-bin`: Encodes and returns a Strategy `0x8` `.stvn_bd` binary definitions frame with CRC-32C trailer (`Content-Type: application/stvn-bin`).
 * **Response Status Codes**:
-  * `200 OK`: Content returned with `Content-Type: application/stvn`.
-  * `400 Bad Request`: Hash parameter is not a 64-character hex string.
+  * `200 OK`: Schema returned in the requested representation.
+  * `400 Bad Request`: Hash parameter is not a 64-character hexadecimal string.
   * `404 Not Found`: Hash does not exist in CAS storage.
 
-#### Example Request:
+#### Example Requests
 
 ```bash
-curl -X GET http://localhost:8080/api/v1/schemas/cas/e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+# Retrieve canonical textual .stvn_d source
+curl -X GET http://localhost:8080/api/v1/schemas/cas/4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890 \
+  -H "Accept: application/stvn"
+
+# Retrieve Strategy 0x8 .stvn_bd binary definitions frame
+curl -X GET http://localhost:8080/api/v1/schemas/cas/4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890 \
+  -H "Accept: application/stvn-bin" \
+  --output user_profile.crm.stvn_bd
 ```
 
 ---
 
 ### 5. HTTP Error Mapping Taxonomy
 
-The repository uses explicit HTTP status codes to distinguish client transport errors, framing violations, and semantic failures:
-
-| Status Code | Status Name            | Trigger Condition                                                                                                                                                                                                                                | Source Exception                                                                                     | Response Structure                                                                        |
-|:------------|:-----------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------|:------------------------------------------------------------------------------------------|
-| `400`       | Bad Request            | Empty payload body, invalid magic header (`!= "STVN"`), or invalid CAS hash string length (`!= 64 hex chars`).                                                                                                                                   | `IllegalArgumentException`                                                                           | `{"error": "Bad Request", "message": "..."}`                                              |
-| `404`       | Not Found              | Schema shape signature not found in catalog, or CAS file missing on disk.                                                                                                                                                                        | `Optional.empty()`                                                                                   | Empty body                                                                                |
-| `409`       | Conflict               | Schema name already registered with a different cryptographic hash. Mutations are prohibited.                                                                                                                                                    | `PublishResult.SchemaConflict`                                                                       | `{"error": "Conflict", "message": "Schema name '...' already exists..."}`                 |
-| `415`       | Unsupported Media Type | Missing `Content-Type` header or header value not recognized (`!= application/stvn` or `application/stvn-bin`).                                                                                                                                  | Content type guard                                                                                   | `{"error": "Unsupported Media Type", "message": "..."}`                                   |
-| `422`       | Unprocessable Entity   | Tab character violation (`ERR_TAB_CHARACTER_FORBIDDEN`), capacity bound overflow (`ERR_CAPACITY_OVERFLOW`), AST compiler diagnostics, CRC-32C trailer mismatch, stream size under 9 bytes with CRC enabled, or strategy sentinel `0x7` detected. | `PublishResult.ValidationError`, `MalformedPayloadException`, `UnsupportedEncodingStrategyException` | List of `CompileDiagnostic` objects or `{"error": "Malformed Payload", "message": "..."}` |
-| `200`       | OK                     | Idempotent publication. Schema name and hash match existing registration.                                                                                                                                                                        | `PublishResult.IdempotentCollision`                                                                  | `SchemaMetadata` JSON object                                                              |
-| `201`       | Created                | Schema validated, persisted to CAS storage, and cataloged.                                                                                                                                                                                       | `PublishResult.Success`                                                                              | `SchemaMetadata` JSON object                                                              |
-| `202`       | Accepted               | CAS write succeeded; relational database indexing deferred to background sweeper.                                                                                                                                                                | `PublishResult.IndexingDeferred`                                                                     | `SchemaMetadata` JSON object                                                              |
+| Status Code | Status Name            | Trigger Condition                                                                                                                                      | Source Outcome / Exception                                      | Response Structure                                                           |
+|:------------|:-----------------------|:-------------------------------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------|:-----------------------------------------------------------------------------|
+| `400`       | Bad Request            | Empty binary payload, invalid magic header (`!= "STVN"`), or invalid CAS hash length (`!= 64` hex chars).                                              | `IllegalArgumentException`, framing `MalformedPayloadException` | `{"error": "Bad Request", "message": "..."}` or `{"error": "Malformed Payload", ...}` |
+| `404`       | Not Found              | Schema shape signature not found in catalog, or CAS file missing on disk.                                                                              | `Optional.empty()`                                              | Empty body                                                                   |
+| `409`       | Conflict               | Schema name exists with different hash (`SchemaConflict`), or CAS hash exists under different name (`AliasConflict`).                                  | `PublishResult.SchemaConflict`, `PublishResult.AliasConflict`   | `{"error": "Conflict", "message": "..."}`                                    |
+| `415`       | Unsupported Media Type | Missing or unsupported `Content-Type` header.                                                                                                          | Content type guard                                              | `{"error": "Unsupported Media Type", "message": "..."}`                      |
+| `422`       | Unprocessable Entity   | Capacity overflow (`E012`), Gate 1/2 failure, compiler errors (`E001`–`E040`), CRC-32C mismatch, Strategy `0x7` missing CRC, or non-`0x8` strategy.    | `PublishResult.ValidationError`, `StvnVersionException`         | JSON array of `CompileDiagnostic` records (`canonicalCode`, `symbolicId`, coordinates) |
+| `200`       | OK                     | Idempotent publication where schema name and canonical SHA-256 hash match existing registration.                                                       | `PublishResult.IdempotentCollision`                             | `SchemaMetadata` JSON object                                                 |
+| `201`       | Created                | Schema validated, persisted to 2/64 `.stvn_cas.stvn` storage, and projected into relational tables.                                                    | `PublishResult.Success`                                         | `SchemaMetadata` JSON object                                                 |
+| `202`       | Accepted               | CAS write succeeded; relational database indexing deferred to background sweeper.                                                                      | `PublishResult.IndexingDeferred`                                | `SchemaMetadata` JSON object                                                 |
 
 ---
 
 ## Zero-Trust Ingress Boundary Verification & Wire Governance
 
-### Byte 4 Control Byte Layout
+### Byte 4 Control Byte & Byte 5 MetaControlByte Layout
 
-All incoming binary streams start with a 4-byte magic sequence (`0x53 0x54 0x56 0x4E`, ASCII `"STVN"`), followed immediately by Byte 4 (the Control Byte):
+All STVN 2.0.0 binary streams begin with the 4-byte magic sequence (`0x53 0x54 0x56 0x4E`, ASCII `"STVN"`), followed by Byte 4 (Control Byte `1:3:4` bitmask) and Byte 5 (`MetaControlByte`):
 
 ```
+Byte 4 (Control Byte):
 Bit 7           Bit 6   Bit 5   Bit 4   Bit 3   Bit 2   Bit 1   Bit 0
 +---------------+-----------------------+-------------------------------+
-| HAS_TRAILER   |   WIRE STRATEGY       |   SCHEMA IDENTITY STRATEGY    |
+| HAS_TRAILER   |   ENCODING STRATEGY   |   SCHEMA IDENTITY STRATEGY    |
 | (0x80)        |   (0x70)              |   (0x0F)                      |
 +---------------+-----------------------+-------------------------------+
+
+Byte 5 (MetaControlByte):
+Bit 7   Bit 6   Bit 5   Bit 4   Bit 3        Bit 2      Bit 1   Bit 0
++-------------------------------+------------+----------+---------------+
+|   RESERVED (MUST BE 0b0000)   | HAS_DOMAIN | HAS_NAME | DOCUMENT_KIND |
+|   (0xF0)                      | (0x08)     | (0x04)   | (0x03)        |
++-------------------------------+------------+----------+---------------+
 ```
 
-* **Bit 7 (`0x80 HAS_TRAILER_CRC32C`):** When set to `1`, a 4-byte Little-Endian CRC-32C trailer is present at the end of the stream (`buffer.limit() - 4`).
-* **Bits 6..4 (`0x70 WIRE STRATEGY`):** Defines the structural layout strategy. Value `0x0` specifies `ZERO_COPY_POST_ORDER`. Sentinel value `0x7` represents a multi-byte header extension. The server rejects strategy `0x7` with `HTTP 422 Unsupported Encoding Strategy`.
-* **Bits 3..0 (`0x0F SCHEMA IDENTITY STRATEGY`):** Identifies how schema metadata attaches (`0x0` Universal Default, `0x1` Explicit SHA-256, `0x2` Self-Describing Schema).
+* **Byte 4 Bit 7 (`0x80 HAS_TRAILER_CRC32C`):** When set to `1`, a 4-byte Little-Endian CRC-32C trailer occupies `buffer.limit() - 4`. Strategy `0x7` (`ExplicitSha256`) requires Bit 7 to be set (`0x87`); `0x07` without CRC-32C fails closed immediately.
+* **Byte 4 Bits 6..4 (`0x70 ENCODING STRATEGY`):** Selects `BinaryEncodingStrategy` (`0x0` = `ZERO_COPY_POST_ORDER`). Unrecognized encoding codes (`0x1`–`0x7`) fail closed with `HTTP 422`.
+* **Byte 4 Bits 3..0 (`0x0F SCHEMA IDENTITY STRATEGY`):** Repository schema ingress requires Strategy `0x8` (`SelfDescribingSchema`). Runtime data strategies (`0x0`–`0x7`) are rejected on schema upload endpoints (`E028` / `ERR_UNSUPPORTED_STRATEGY`).
+* **Byte 5 (`MetaControlByte`):** Bits `7..4` must be zero (`StvnCorruptedBitPatternException` otherwise). Bits `1..0` encode `StvnDocumentKind` (`0b00` `#BODY`, `0b01` `#DEFS`, `0b10` `#BODY_INCLUDE`, `0b11` `#DEFS_INCLUDE`). Repository `.stvn_bd` ingress requires `0b01` (`#DEFS`) together with explicit length-prefixed UTF-8 `#name` (Bit 2) and `#domain` (Bit 3) headers matching the embedded `:meta` block.
 
 ### Hardware-Accelerated CRC-32C Verification
 
 When Byte 4 Bit 7 is set:
 
-1. The buffer length must be at least 9 bytes (5 header bytes + 4 trailer bytes). Truncated buffers fail immediately.
-2. The verifier initializes `java.util.zip.CRC32C`, leveraging hardware CPU intrinsics (SSE4.2 on x86-64, ARMv8 CRC instructions on aarch64).
-3. The verifier computes the checksum over bytes `0..(limit - 4)`.
-4. The verifier reads the expected checksum from the final 4 bytes using Little-Endian order:
-   `int expectedCrc = buffer.getInt(limit - 4);`
-5. If computed CRC does not equal expected CRC, `MalformedPayloadException` is thrown. The server returns `HTTP 422` and writes nothing to disk.
+1. `StvnBinaryDecoder` verifies minimum buffer capacity (`>= 10` bytes covering 4 magic bytes, Byte 4, Byte 5, and 4-byte CRC-32C trailer).
+2. `java.util.zip.CRC32C` computes the checksum over bytes `[0, limit - 4)` using hardware CPU intrinsics (SSE4.2 on x86-64, ARMv8 CRC on aarch64).
+3. The decoder compares the computed CRC-32C against the Little-Endian 32-bit integer at `limit - 4`. Any mismatch fails closed before payload allocation or disk I/O.
 
 ---
 
-## Storage & CAS Topology
+## Storage, CAS Topology & Lossless Pure-IR Relational Projection
 
-### 2/62 Sharding Layout
+### 2/64 Sharding Layout
 
-Files are written under `<CAS_ROOT>` using a two-character prefix directory to prevent filesystem inode saturation:
+Envelope files are written under `<CAS_ROOT>` using a 2-character lowercase hexadecimal directory prefix and the full 64-character SHA-256 stem with extension `.stvn_cas.stvn`:
 
 ```
 data/cas/
-├── e3/
-│   └── b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.stvn_cas
-├── .quarantine/
-│   └── b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855.stvn_cas.1772398400000.HASH_MISMATCH.quarantine
+├── 4a/
+│   └── 4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890.stvn_cas.stvn
+└── .quarantine/
+    └── 9999999999999999999999999999999999999999999999999999999999999999.stvn_cas.stvn.1793483986333.INVALID_INNER_AST.quarantine
 ```
 
-### Envelope Framing Format
+### CAS Envelope Framing Format (`#domain "stvn_cas"`)
 
-The physical `.stvn_cas` file encloses the canonical schema in a standard AST tuple envelope:
+Each `.stvn_cas.stvn` file is a valid STVN 2.0.0 document declaring reserved system domain `#domain "stvn_cas"` (compiled exclusively under `StvnParserConfig.SYSTEM_DEFAULT`) and wrapping the nominal `.stvn_d` filename and `[SHA256-<hash>]`-fenced schema source:
 
 ```stvn
-(:Tuple "UserProfile" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" "{ :defs { :UserProfile :Tuple( { #size 64 } :Int :String ) } }")
+{:meta{#name "4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890"#domain "stvn_cas"#kind #BODY}:defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}:type :Tuple(:SchemaName :StvnDef):body ("user_profile.crm.stvn_d" """[SHA256-4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890]
+{:meta{#name "user_profile"#domain "crm"#kind #DEFS}:defs{:UserId {#unsigned #size 64} :Int}}
+[SHA256-4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890]""")}
 ```
+
+### Lossless Pure-IR Symbol Projection (`schema_symbol_catalog`)
+
+During publication and sweeper recovery, `JdbcIndexRepository` projects every non-prelude nominal type (`TYPE`) and typed constant (`CONSTANT`) from `StvnDefsCatalog` into `schema_symbol_catalog` inside the same database transaction:
+* Arbitrary bit-width integers (such as `{ #size 256 } :Int` and `{ #unsigned #size 64 } :Int` values exceeding signed 64-bit SQL `BIGINT`) persist as exact decimal text (`BigInteger.toString()`).
+* Arbitrary-precision exact decimals (`{ #exact #maxSize 80 } :Float`) persist via `BigDecimal.toPlainString()` without IEEE-754 rounding.
+* 128-bit nanosecond `:TimeEpoch` constants (`{ #ns } :TimeEpoch`) persist exact tick counts (`BigInteger.toString()`) and scale qualifier `#ns`.
+* Tripartite `:DateTime` constants (`#offset`, `#zoned`, `#audited`) preserve exact temporal mode qualifiers and IANA zone identifiers (such as `America/New_York`).
 
 ### Enum Subset CAS Hashing Invariants & Non-Collision Guarantees
 
-STVN v1.1.0 introduced nominal enum subset views (`#filterIncl`, `#filterExcl`). In prior versions, structural hashing could generate identical CAS digests for a subset and its parent enum.
+`StvnSchemaFlattener` incorporates nominal enum subset declarations (`#filterIncl`, `#filterExcl`) and their resolved variant sets directly into the canonical flattened preimage:
 
-`StvnSchemaHasher` digests all subset attributes in sequential order:
+$$\text{CAS}(:\text{Status}) \ne \text{CAS}(:\text{ActiveStatus}) \ne \text{CAS}(:\text{NonDeleted})$$
 
-1. `subsetName:<name>`
-2. `subsetParent:<parentType>`
-3. `subsetRoot:<rootEnum>`
-4. `subsetFilterType:<incl|excl>`
-5. `subsetVariant:<variant>` (for each allowed variant in sorted relative declaration order)
-
-Because all metadata feeds into `MessageDigest("SHA-256")`:
-$$\text{CAS} (:\text{Status}) \ne \text{CAS} (:\text{ActiveStatus}) \ne \text{CAS} (:\text{NonDeleted})$$
-
-This cryptographic property guarantees:
-
-* An enum subset never overwrites its parent enum in physical `2/62` CAS storage.
-* Sibling subsets with different variant selections produce divergent CAS files.
-* Transitive derivation chains (`:ExecutionStatus` $\to$ `:WorkableStatus` $\to$ `:ActiveStatus` $\to$ `:TaskStatus`) retain unique fingerprints throughout the derivation tree.
+* An enum subset never collides with or overwrites its parent enum in 2/64 CAS storage.
+* Sibling subsets with distinct variant selections produce distinct 64-character SHA-256 CAS addresses.
+* Transitive subset derivation chains retain distinct cryptographic fingerprints at every level.
 
 ---
 
@@ -313,7 +337,7 @@ This cryptographic property guarantees:
 
 | Variable       | Default Value                                | Description                                                  |
 |:---------------|:---------------------------------------------|:-------------------------------------------------------------|
-| `CAS_ROOT`     | `data/cas`                                   | Root directory for 2/62 physical CAS storage.                |
+| `CAS_ROOT`     | `data/cas`                                   | Root directory for 2/64 `.stvn_cas.stvn` CAS storage.        |
 | `DB_URL`       | `jdbc:postgresql://localhost:5432/stvnadore` | JDBC connection URL (PostgreSQL or H2).                      |
 | `DB_USER`      | `postgres`                                   | Database connection username.                                |
 | `DB_PASSWORD`  | `password`                                   | Database connection password.                                |
@@ -326,8 +350,8 @@ This cryptographic property guarantees:
 ### Build with Maven
 
 ```bash
-./mvnw clean compile
-./mvnw test
+./mvnw clean test
+./mvnw javadoc:jar
 ```
 
 ### Local Execution with Embedded H2
@@ -396,51 +420,13 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 
 # Version History
 
-## v1.3.1
+## v2.0.0-SNAPSHOT
 
-- 2026.09.20
-- Synchronized ecosystem baseline with `stvnadore-core:1.3.1`
-
-## v1.3.0
-
-- 2026.09.17
-- Synchronized ecosystem baseline with `stvnadore-core:1.3.0`
-- Enforced Strict Zero-Tab Invariant (`ERR_TAB_CHARACTER_FORBIDDEN`) at schema ingress boundary
-- Re-ordered ingress compiler gate before Gate 2 AST checks, preventing diagnostic masking of tab characters
-- Enforced centralized string and binary payload capacity bounds (`StvnStringCapacityUtils.DEFAULT_UNBOUNDED_STRING_CAPACITY` = 16 MiB) with HTTP 422 `ERR_CAPACITY_OVERFLOW`
-- Re-ordered `RelationalProjectionSweeper` verification to accurately quarantine tab violations under `INVALID_INNER_AST`
-- Normalized `StvnCasPackager` envelope formatting to canonical 2-space indentation format with zero trailing whitespace
-- Confirmed full exported interface retention for modular include schemas (`.stvn_inclf`) and deterministic dead-code pruning for document schemas (`.stvn`)
-- Enforced strict doclint compliance (`doclint=all`) and zero compiler warnings under `-Werror` and `-Xlint:all`
-
-## v1.2.0
-
-- 2026.09.12
-- Integrated changes to `stvnadore-core`
-  - Standard prelude relocated to namespace `:org/stvnadore/prelude/*` and out of root, completely clearing the root namespace
-  - Atomic temporal primitives pruned to nominal prelude schemas
-  - Package enclosures (`:package`) with automatic LHS FQNI expansion
-  - Scoped `:use` with atomic unary `#strip` terminal slicing
-  - Hermetic flat payload tier (newly introduced `.stvn_f`) and flat schema tier (existing `.stvn_inclf`)
-  - Arbitrary bit-width integer overflow enforcement (BigInteger)
-  - Updated shared-fixtures conformance suite
-- Double-Gate Ingress boundary (Gate 1 filename hygiene + Gate 2 AST structure)
-- Headless `.stvn_inclf` schema validation via `compileToResult()`
-- Forensically tagged quarantine pipeline in `RelationalProjectionSweeper`
-- Canonical flattened AST SHA-256 CAS address derivation
-
-## v1.1.1
-
-- 2026.09.07
-- Prohibited `"""->[TAG]` in favor of canonical `"""[TAG]` (strictly prohibited under Rule STR-04 / `E026` in 2.0.0)
-
-## v1.1.0
-
-- 2026.09.06
-- Implemented enum subset filtering with transitive chaining
-- Added Control Byte 4 bitwise partitioning (1:3:4) for CRC-32C, SchemaIdentityStrategy, and BinaryEncodingStrategy
-
-## v1.0.2
-
-- 2026.09.04
-- Initial release across all four repositories
+- Clean-sheet STVN 2.0.0 Pure-IR architecture synchronized with `stvnadore-core:2.0.0-SNAPSHOT`.
+- Replaced all ANTLR CST, lexer, parser, and legacy AST inspection with `StvnCompiler.compile` and immutable `org.stvnadore.core.ir.*` records (`StvnDocument`, `StvnDefsCatalog`, `StvnDocumentMeta`, `StvnSchema`, `StvnValue`).
+- Enforced CPU-bias-free STVN 2.0.0 capacity bounds (`StvnVocabulary.DEFAULT_MAX_SIZE = 16,777,216` Unicode code points and `StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES = 67,108,864` UTF-8 bytes) with structured `E012` (`ERR_CAPACITY_OVERFLOW`) `CompileDiagnostic` reporting.
+- Standardized physical CAS storage exclusively on 2/64 `<prefix_2>/<full_hash_64>.stvn_cas.stvn` sharding with `#domain "stvn_cas"` envelopes unpacked via `StvnParserConfig.SYSTEM_DEFAULT`.
+- Unified `.stvn_d` and `.stvn_bd` CAS persistence and added on-demand Strategy `0x8` `.stvn_bd` binary definitions retrieval on `GET /api/v1/schemas/cas/{hash}` (`Accept: application/stvn-bin`).
+- Added lossless pure-IR relational symbol projection (`schema_symbol_catalog`) for arbitrary-precision `BigInteger`, `BigDecimal`, 128-bit `#ns` `:TimeEpoch`, and tripartite `:DateTime` nominal types and constants.
+- Upgraded `CompileDiagnostic` with canonical codes (`E001`–`E040`, `W001`–`W003`), symbolic identifiers, multi-error accumulation, and exact `[startOffset, endOffset)` token and Byte 5+ binary header span pinning.
+- Enforced strict compiler hygiene (`-Werror`, `-Xlint:all`), Javadoc lint compliance (`doclint=all`, `failOnWarnings=true`), and `HYGIENE-01`/`02`/`03` architectural boundary tests.

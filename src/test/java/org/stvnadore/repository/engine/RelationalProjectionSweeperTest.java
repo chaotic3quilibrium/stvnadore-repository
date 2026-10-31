@@ -5,12 +5,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.stvnadore.core.StvnSchemaFlattener;
 import org.stvnadore.core.StvnVocabulary;
+import org.stvnadore.core.ir.StvnDefsCatalog;
+import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.domain.DuplicateIndexException;
+import org.stvnadore.repository.domain.PublishRequest;
+import org.stvnadore.repository.domain.PublishResult;
 import org.stvnadore.repository.domain.SchemaMetadata;
+import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
 import org.stvnadore.repository.infrastructure.FileSystemCasStorage;
 import org.stvnadore.repository.infrastructure.StvnCasPackager;
 import org.stvnadore.repository.ports.CasDirectoryScannerPort;
 import org.stvnadore.repository.ports.IndexRepositoryPort;
+import org.stvnadore.repository.support.StvnBinaryTestFixtures;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,9 +27,21 @@ import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class RelationalProjectionSweeperTest {
 
@@ -51,7 +69,7 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
     }
 
     @Test
@@ -71,7 +89,6 @@ public class RelationalProjectionSweeperTest {
             }
             """;
 
-        // Compute actual canonical AST hash
         String shapeSig = StvnSchemaFlattener.flatten(Map.of(schemaName, innerSourceText), schemaName);
         byte[] hashBytes = MessageDigest.getInstance("SHA-256").digest(shapeSig.getBytes(StandardCharsets.UTF_8));
         String matchingHash = HexFormat.of().formatHex(hashBytes);
@@ -91,8 +108,79 @@ public class RelationalProjectionSweeperTest {
                 metadata.domain().equals("test") &&
                 metadata.shapeSignature().contains(":defs")
             ),
-            eq(innerSourceText.trim())
+            eq(innerSourceText.trim()),
+            argThat(defs -> defs.findType(":UserId").isPresent() && defs.findType(":UserName").isPresent())
         );
+    }
+
+    @Test
+    public void testSweeperReconcilesBinaryPublishedSchemaWithoutFalseQuarantine() {
+        String binaryName = "binary_order.commerce.stvn_bd";
+        String canonicalDefsName = "binary_order.commerce.stvn_d";
+        String innerSourceText = """
+            {
+              :meta {
+                #name "binary_order"
+                #domain "commerce"
+                #kind #DEFS
+              }
+              :defs {
+                :OrderId { #unsigned #size 64 } :Int
+              }
+            }
+            """;
+        byte[] binaryPayload = StvnBinaryTestFixtures.encodeSelfDescribingDefs(binaryName, innerSourceText);
+
+        when(indexRepository.findBySchemaName(binaryName)).thenReturn(Optional.empty());
+        when(indexRepository.findByCasHash(anyString())).thenReturn(Optional.empty());
+
+        SimpleSchemaRepositoryEngine engine = new SimpleSchemaRepositoryEngine(
+            casStorage,
+            indexRepository,
+            new ConcurrentHashMapCache()
+        );
+        PublishResult published = engine.publish(new PublishRequest(binaryName, null, binaryPayload));
+        PublishResult.Success success = assertInstanceOf(PublishResult.Success.class, published);
+        String casHash = success.metadata().casHash();
+
+        // Simulate missing relational catalog entry and run sweeper over CAS file written by publishBinary
+        reset(indexRepository);
+        when(scanner.listAllCasHashes()).thenReturn(List.of(casHash));
+        when(indexRepository.existsByHash(casHash)).thenReturn(false);
+
+        sweeper.run();
+
+        verify(indexRepository).save(
+            argThat(meta -> meta.schemaName().equals(canonicalDefsName)
+                && meta.casHash().equals(casHash)
+                && meta.domain().equals("commerce")),
+            eq(innerSourceText.trim()),
+            argThat(defs -> defs.findType(":OrderId").isPresent())
+        );
+
+        Path quarantineDir = tempCasRoot.resolve(".quarantine");
+        assertTrue(!Files.exists(quarantineDir) || isDirEmpty(quarantineDir),
+            "Binary-published CAS envelope must reconcile cleanly without CORRUPT_ENVELOPE quarantine");
+    }
+
+    @Test
+    public void testSweeperQuarantinesEmptyPayload() throws IOException {
+        String fakeHash = "0000000000000000000000000000000000000000000000000000000000000000";
+        casStorage.write(fakeHash, new byte[0]);
+
+        when(scanner.listAllCasHashes()).thenReturn(List.of(fakeHash));
+        when(indexRepository.existsByHash(fakeHash)).thenReturn(false);
+
+        sweeper.run();
+
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
+        Path quarantineDir = tempCasRoot.resolve(".quarantine");
+        assertTrue(Files.exists(quarantineDir));
+        try (var stream = Files.list(quarantineDir)) {
+            List<Path> files = stream.toList();
+            assertEquals(1, files.size());
+            assertTrue(files.getFirst().getFileName().toString().contains("EMPTY_PAYLOAD"));
+        }
     }
 
     @Test
@@ -120,16 +208,14 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        // Should NOT save to index
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
 
-        // File should be moved to .quarantine directory
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
         try (var stream = Files.list(quarantineDir)) {
             List<Path> files = stream.toList();
             assertEquals(1, files.size());
-            assertTrue(files.get(0).getFileName().toString().contains("HASH_MISMATCH"));
+            assertTrue(files.getFirst().getFileName().toString().contains("HASH_MISMATCH"));
         }
     }
 
@@ -145,24 +231,50 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
         try (var stream = Files.list(quarantineDir)) {
             List<Path> files = stream.toList();
             assertEquals(1, files.size());
-            assertTrue(files.get(0).getFileName().toString().contains("CORRUPT_ENVELOPE"));
+            assertTrue(files.getFirst().getFileName().toString().contains("CORRUPT_ENVELOPE"));
+        }
+    }
+
+    @Test
+    public void testSweeperQuarantinesNonStvnCasOuterDomainAsCorruptEnvelope() throws IOException {
+        String fakeHash = "2323232323232323232323232323232323232323232323232323232323232323";
+        String tag = "SHA256-" + fakeHash;
+        String nonSystemDomainEnvelope = "{:meta{#name \"" + fakeHash + "\"#domain \"cas\"#kind #BODY}" +
+            ":defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}" +
+            ":type :Tuple(:SchemaName :StvnDef)" +
+            ":body (\"user.stvn_d\" \"\"\"[" + tag + "]\n{:meta{#name \"user\"#domain \"test\"#kind #DEFS}:defs{:Id :Int}}\n[" + tag + "]\"\"\")}";
+
+        casStorage.write(fakeHash, nonSystemDomainEnvelope.getBytes(StandardCharsets.UTF_8));
+
+        when(scanner.listAllCasHashes()).thenReturn(List.of(fakeHash));
+        when(indexRepository.existsByHash(fakeHash)).thenReturn(false);
+
+        sweeper.run();
+
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
+        Path quarantineDir = tempCasRoot.resolve(".quarantine");
+        assertTrue(Files.exists(quarantineDir));
+        try (var stream = Files.list(quarantineDir)) {
+            List<Path> files = stream.toList();
+            assertEquals(1, files.size());
+            assertTrue(files.getFirst().getFileName().toString().contains("CORRUPT_ENVELOPE"));
         }
     }
 
     @Test
     public void testSweeperQuarantinesNonStvnDFilename() throws IOException {
-        String schemaName = "legacy_schema.stvn_inclf";
+        String schemaName = "instance_payload.stvn";
         String innerSourceText = """
             {
               :meta {
-                #name "legacy_schema"
+                #name "instance_payload"
                 #domain "test"
                 #kind #DEFS
               }
@@ -174,7 +286,7 @@ public class RelationalProjectionSweeperTest {
         String fakeHash = "3333333333333333333333333333333333333333333333333333333333333333";
 
         String tag = "SHA256-" + fakeHash;
-        String envelope = "{:meta{#name \"" + fakeHash + "\"#domain \"cas\"#kind #BODY}" +
+        String envelope = "{:meta{#name \"" + fakeHash + "\"#domain \"stvn_cas\"#kind #BODY}" +
                ":defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}" +
                ":type :Tuple(:SchemaName :StvnDef)" +
                ":body (\"" + schemaName + "\" \"\"\"[" + tag + "]\n" +
@@ -187,14 +299,14 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
         try (var stream = Files.list(quarantineDir)) {
             List<Path> files = stream.toList();
             assertEquals(1, files.size());
-            assertTrue(files.get(0).getFileName().toString().contains("INVALID_FILENAME_EXTENSION"));
+            assertTrue(files.getFirst().getFileName().toString().contains("INVALID_FILENAME_EXTENSION"));
         }
     }
 
@@ -224,14 +336,14 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
         try (var stream = Files.list(quarantineDir)) {
             List<Path> files = stream.toList();
             assertEquals(1, files.size());
-            assertTrue(files.get(0).getFileName().toString().contains("ILLEGAL_INCLUDES_IN_FLAT_SCHEMA"));
+            assertTrue(files.getFirst().getFileName().toString().contains("ILLEGAL_INCLUDES_IN_FLAT_SCHEMA"));
         }
     }
 
@@ -262,15 +374,15 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
         try (var stream = Files.list(quarantineDir)) {
             List<Path> files = stream.toList();
             assertEquals(1, files.size());
-            assertTrue(files.get(0).getFileName().toString().contains("INVALID_INNER_AST")
-                || files.get(0).getFileName().toString().contains("MALFORMED_INNER_STRUCTURE"));
+            assertTrue(files.getFirst().getFileName().toString().contains("MALFORMED_INNER_STRUCTURE")
+                || files.getFirst().getFileName().toString().contains("INVALID_INNER_AST"));
         }
     }
 
@@ -288,12 +400,14 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString());
+        verify(indexRepository, never()).save(any(SchemaMetadata.class), anyString(), any(StvnDefsCatalog.class));
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
         assertTrue(Files.exists(quarantineDir));
-        Path quarantinedFile = Files.list(quarantineDir).findFirst().orElseThrow();
-        assertTrue(quarantinedFile.toString().contains("INVALID_INNER_AST"),
-            "Quarantine tag must report INVALID_INNER_AST on raw tab characters");
+        try (var stream = Files.list(quarantineDir)) {
+            Path quarantinedFile = stream.findFirst().orElseThrow();
+            assertTrue(quarantinedFile.toString().contains("INVALID_INNER_AST"),
+                "Quarantine tag must report INVALID_INNER_AST on raw tab characters");
+        }
     }
 
     @Test
@@ -333,7 +447,8 @@ public class RelationalProjectionSweeperTest {
                 metadata.shapeSignature().contains("{#ms #minIncl 1000 #maxExcl 2000}:TimeEpoch") &&
                 metadata.shapeSignature().contains("{#offset #minIncl \"2026-01-01T00:00:00Z\" #maxExcl \"2027-01-01T00:00:00Z\"}:DateTime")
             ),
-            eq(innerSourceText.trim())
+            eq(innerSourceText.trim()),
+            any(StvnDefsCatalog.class)
         );
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
@@ -342,7 +457,7 @@ public class RelationalProjectionSweeperTest {
     }
 
     @Test
-    public void testSweeperReconcilesEnvelopeWithStvnCasSystemDomain() throws IOException, NoSuchAlgorithmException {
+    public void testSweeperReconcilesEnvelopeWithStvnCasSystemDomain() throws NoSuchAlgorithmException {
         String schemaName = "sys_profile.stvn_d";
         String innerSourceText = """
             {
@@ -383,7 +498,8 @@ public class RelationalProjectionSweeperTest {
                 metadata.casHash().equals(matchingHash) &&
                 metadata.domain().equals("test")
             ),
-            eq(innerSourceText.trim())
+            eq(innerSourceText.trim()),
+            any(StvnDefsCatalog.class)
         );
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");
@@ -392,7 +508,7 @@ public class RelationalProjectionSweeperTest {
     }
 
     @Test
-    public void testSweeperAcceptsEnvelopeWithW003WarningsWithoutQuarantine() throws IOException, NoSuchAlgorithmException {
+    public void testSweeperAcceptsEnvelopeWithW003WarningsWithoutQuarantine() throws NoSuchAlgorithmException {
         String schemaName = "tautological_sensor.stvn_d";
         String innerSourceText = """
             {
@@ -406,7 +522,6 @@ public class RelationalProjectionSweeperTest {
               }
             }
             """;
-        // Derive expected canonical CAS hash (which normalizes away #minIncl 0)
         String shapeSignature = StvnSchemaFlattener.flatten(Map.of(schemaName, innerSourceText), schemaName);
         byte[] hashBytes = MessageDigest.getInstance("SHA-256").digest(shapeSignature.getBytes(StandardCharsets.UTF_8));
         String expectedHash = HexFormat.of().formatHex(hashBytes);
@@ -419,12 +534,12 @@ public class RelationalProjectionSweeperTest {
 
         sweeper.run();
 
-        // Verify indexRepository.save() was called with normalized shape signature and expected CAS hash
         verify(indexRepository, times(1)).save(
             argThat(metadata -> metadata.schemaName().equals(schemaName)
                 && metadata.casHash().equals(expectedHash)
                 && !metadata.shapeSignature().contains("#minIncl 0")),
-            eq(innerSourceText.trim())
+            eq(innerSourceText.trim()),
+            any(StvnDefsCatalog.class)
         );
 
         Path quarantineDir = tempCasRoot.resolve(".quarantine");

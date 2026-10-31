@@ -29,20 +29,20 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Stream;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * End-to-end integration test suite verifying Modern Canonical Type (MCT) Core 2.0.0 alignment.
+ * End-to-end integration test suite verifying STVN Core 2.0.0 pure-IR alignment.
  * Confirms strict ingress contracts, Nominal Bijectivity Invariant ($1:1$ Law),
- * HTTP status codes (201, 200, 409, 422), tab rejection, factorized type metadata validation,
- * capacity bounds, and physical CAS envelope persistence and retrieval.
+ * HTTP status codes (201, 200, 409, 422), tab rejection, 5-tier metadata facet validation,
+ * CPU-bias-free capacity bounds, and 2/64 physical CAS envelope persistence and retrieval.
  */
 @NullMarked
 public class StvnCoreV200AlignmentIntegrationTest {
@@ -75,7 +75,7 @@ public class StvnCoreV200AlignmentIntegrationTest {
         var engine = new SimpleSchemaRepositoryEngine(casStorage, indexRepo, catalogCache);
         var handler = new SchemaPublishHandler(engine, casStorage);
 
-        app = Javalin.create(cfg -> cfg.http.maxRequestSize = 32_000_000L).start(0);
+        app = Javalin.create(cfg -> cfg.http.maxRequestSize = StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES + 1_048_576L).start(0);
         handler.configureRoutes(app);
         port = app.port();
         httpClient = HttpClient.newHttpClient();
@@ -119,7 +119,7 @@ public class StvnCoreV200AlignmentIntegrationTest {
 
     @Test
     @DisplayName("V200-ALIGN-01: Pristine schema publication returns HTTP 201 Created and persists sharded CAS envelope")
-    void testPristineSchemaPublication201Created() throws Exception, NoSuchAlgorithmException {
+    void testPristineSchemaPublication201Created() throws Exception {
         String schemaName = "CustomerDomain.stvn_d";
         String schemaSource = """
             {
@@ -146,7 +146,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(201, response.statusCode());
 
-        // Derive expected canonical hash via StvnSchemaFlattener
         String expectedShape = StvnSchemaFlattener.flatten(Map.of(schemaName, schemaSource), schemaName);
         byte[] expectedHashBytes = MessageDigest.getInstance("SHA-256").digest(expectedShape.getBytes(StandardCharsets.UTF_8));
         String expectedCasHash = HexFormat.of().formatHex(expectedHashBytes);
@@ -154,7 +153,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
         assertTrue(response.body().contains(expectedCasHash));
         assertTrue(response.body().contains(":com/example/crm/CustomerId"));
 
-        // Verify physical file sharding on disk (2/64 layout)
         Path shardedFile = tempCasRoot.resolve(expectedCasHash.substring(0, 2))
                                      .resolve(expectedCasHash + ".stvn_cas.stvn");
         assertTrue(Files.exists(shardedFile), "Physical CAS envelope must exist at 2/64 sharded path");
@@ -186,7 +184,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> res1 = httpClient.send(req1, HttpResponse.BodyHandlers.ofString());
         assertEquals(201, res1.statusCode(), "Initial publication must return 201 Created");
 
-        // Replay identically
         HttpResponse<String> res2 = httpClient.send(req1, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, res2.statusCode(), "Identical replay must return 200 OK");
         assertEquals(res1.body(), res2.body(), "Response payload must match original metadata");
@@ -221,7 +218,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
             }
             """;
 
-        // Initial publication
         HttpResponse<String> res1 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
@@ -232,7 +228,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
         );
         assertEquals(201, res1.statusCode());
 
-        // Attempt mutation under same name
         HttpResponse<String> res2 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
@@ -248,7 +243,7 @@ public class StvnCoreV200AlignmentIntegrationTest {
 
     @Test
     @DisplayName("V200-ALIGN-04: Nominal alias conflict returns HTTP 409 Conflict (AliasConflict) and prevents CAS write")
-    void testAliasConflict409OnNewSchemaNameWithIdenticalContent() throws Exception, NoSuchAlgorithmException {
+    void testAliasConflict409OnNewSchemaNameWithIdenticalContent() throws Exception {
         String canonicalName = "CanonicalService.stvn_d";
         String aliasName = "CanonicalService.test.stvn_d";
         String sharedSource = """
@@ -264,7 +259,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
             }
             """;
 
-        // 1. Publish Canonical
         HttpResponse<String> res1 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + canonicalName))
@@ -275,13 +269,11 @@ public class StvnCoreV200AlignmentIntegrationTest {
         );
         assertEquals(201, res1.statusCode(), "Canonical publication must succeed with 201");
 
-        // Count CAS files after canonical publication
         long casFilesBefore;
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             casFilesBefore = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
         }
 
-        // 2. Publish Alias (different name, identical canonical AST content)
         HttpResponse<String> res2 = httpClient.send(
             HttpRequest.newBuilder()
                 .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + aliasName))
@@ -295,7 +287,6 @@ public class StvnCoreV200AlignmentIntegrationTest {
         assertTrue(res2.body().contains(aliasName));
         assertTrue(res2.body().contains(canonicalName));
 
-        // 3. Invariant check: Zero extra CAS files persisted
         long casFilesAfter;
         try (Stream<Path> stream = Files.walk(tempCasRoot)) {
             casFilesAfter = stream.filter(p -> p.toString().endsWith(".stvn_cas.stvn")).count();
@@ -316,29 +307,29 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_TAB_CHARACTER_FORBIDDEN"),
-            "Response body must report ERR_TAB_CHARACTER_FORBIDDEN diagnostic: " + response.body());
+        assertTrue(response.body().contains("E001") && response.body().contains("ERR_TAB_CHARACTER_FORBIDDEN"),
+            "Response body must report E001 / ERR_TAB_CHARACTER_FORBIDDEN diagnostic: " + response.body());
     }
 
     @Test
-    @DisplayName("V200-ALIGN-06: Ingress strictly rejects legacy 1.x type tokens with HTTP 422")
-    void testLegacy1xTypeTokensRejection422() throws Exception {
-        String legacySchema = "{\n  :meta {\n    #name \"legacy_token\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :OldId :Uint64\n  }\n}";
+    @DisplayName("V200-ALIGN-06: Ingress strictly rejects non-2.0.0 type tokens with HTTP 422")
+    void testUnknownTypeTokenRejection422() throws Exception {
+        String invalidTypeSchema = "{\n  :meta {\n    #name \"unknown_token\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :BadId :NonExistentType\n  }\n}";
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/legacy_token.stvn_d"))
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/unknown_token.stvn_d"))
             .header("Content-Type", "application/stvn")
-            .POST(HttpRequest.BodyPublishers.ofString(legacySchema))
+            .POST(HttpRequest.BodyPublishers.ofString(invalidTypeSchema))
             .build();
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
-        assertEquals(422, response.statusCode(), "Legacy 1.x tokens must be rejected with HTTP 422: " + response.body());
+        assertEquals(422, response.statusCode(), "Undefined type token must be rejected with HTTP 422: " + response.body());
     }
 
     @Test
     @DisplayName("V200-ALIGN-07: Ingress strictly rejects invalid metadata combinations with HTTP 422")
     void testInvalidMetadataCombinationsRejection422() throws Exception {
-        // #size is not allowed on :String (only #minSize, #maxSize, #fixedSize)
+        // #size is prohibited on :String (use #minSize and #maxSize)
         String invalidMetaSchema = "{\n  :meta {\n    #name \"invalid_meta\"\n    #domain \"test\"\n    #kind #DEFS\n  }\n  :defs {\n    :BadString { #size 255 } :String\n  }\n}";
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/invalid_meta.stvn_d"))
@@ -349,12 +340,13 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode(), "Invalid metadata combinations must return HTTP 422: " + response.body());
+        assertTrue(response.body().contains("ERR_STRING_CARDINALITY_PROHIBITED"));
     }
 
     @Test
-    @DisplayName("V200-ALIGN-08: Ingress rejects payloads exceeding 16 MiB capacity bound with HTTP 422 ERR_CAPACITY_OVERFLOW")
+    @DisplayName("V200-ALIGN-08: Ingress rejects payloads exceeding DEFAULT_MAX_SIZE code-point bound with HTTP 422 ERR_CAPACITY_OVERFLOW")
     void testCapacityOverflowRejection() throws Exception {
-        String oversized = "a".repeat(StvnVocabulary.DEFAULT_UNBOUNDED_STRING_CAPACITY + 10);
+        String oversized = "a".repeat(StvnVocabulary.DEFAULT_MAX_SIZE.intValueExact() + 10);
         HttpRequest request = HttpRequest.newBuilder()
             .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/oversized.stvn_d"))
             .header("Content-Type", "application/stvn")
@@ -363,12 +355,13 @@ public class StvnCoreV200AlignmentIntegrationTest {
 
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_CAPACITY_OVERFLOW") || response.body().contains("Capacity Overflow"));
+        assertTrue(response.body().contains("E012") && response.body().contains("ERR_CAPACITY_OVERFLOW"),
+            "Expected structured E012 / ERR_CAPACITY_OVERFLOW diagnostic: " + response.body());
     }
 
     @Test
     @DisplayName("V200-ALIGN-09: Raw schema retrieval via GET /api/v1/schemas/cas/{hash} returns unwrapped application/stvn")
-    void testRawCasPayloadRetrieval() throws Exception, NoSuchAlgorithmException {
+    void testRawCasPayloadRetrieval() throws Exception {
         String schemaName = "RetrievalTest.stvn_d";
         String schemaSource = """
             {
@@ -408,8 +401,8 @@ public class StvnCoreV200AlignmentIntegrationTest {
     }
 
     @Test
-    @DisplayName("V200-ALIGN-10: Pristine publication of temporal schema returns HTTP 201 Created and reflects 7-tier order")
-    void testTemporalSchemaPublication201CreatedAnd7TierOrder() throws Exception, NoSuchAlgorithmException {
+    @DisplayName("V200-ALIGN-10: Pristine publication of temporal schema returns HTTP 201 Created and reflects 5-tier facet order")
+    void testTemporalSchemaPublication201CreatedAnd5TierOrder() throws Exception {
         String schemaName = "TemporalDomain.stvn_d";
         String schemaSource = """
             {
@@ -435,22 +428,18 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(201, response.statusCode(), "Expected 201 Created but got " + response.statusCode() + ": " + response.body());
 
-        // Derive expected shape signature via StvnSchemaFlattener (enforces 7-tier Semantic Category Order)
+        // Derive expected shape signature via StvnSchemaFlattener (enforces 5-tier facet order)
         String expectedShape = StvnSchemaFlattener.flatten(Map.of(schemaName, schemaSource), schemaName);
         byte[] expectedHashBytes = MessageDigest.getInstance("SHA-256").digest(expectedShape.getBytes(StandardCharsets.UTF_8));
         String expectedCasHash = HexFormat.of().formatHex(expectedHashBytes);
 
         assertTrue(response.body().contains(expectedCasHash), "Response body must contain canonical CAS hash");
 
-        // Verify Tier 2 (#ms) precedes Tier 4 (#minIncl, #maxExcl)
         assertTrue(expectedShape.contains("{#ms #minIncl 1000 #maxExcl 2000}:TimeEpoch"),
-            "Shape signature must order Tier 2 (temporal scale) before Tier 4 (intervals): " + expectedShape);
-
-        // Verify Tier 1 (#offset) precedes Tier 4 (#minIncl, #maxExcl)
+            "Shape signature must order Tier 1 (#ms) before Tier 3 (intervals): " + expectedShape);
         assertTrue(expectedShape.contains("{#offset #minIncl \"2026-01-01T00:00:00Z\" #maxExcl \"2027-01-01T00:00:00Z\"}:DateTime"),
-            "Shape signature must order Tier 1 (intrinsic mode) before Tier 4 (intervals): " + expectedShape);
+            "Shape signature must order Tier 1 (#offset) before Tier 3 (intervals): " + expectedShape);
 
-        // Verify physical file sharding on disk (2/64 layout)
         Path shardedFile = tempCasRoot.resolve(expectedCasHash.substring(0, 2))
                                      .resolve(expectedCasHash + ".stvn_cas.stvn");
         assertTrue(Files.exists(shardedFile), "Physical CAS envelope must exist at 2/64 sharded path");
@@ -480,8 +469,8 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_TEMPORAL_SCALE_MISSING") || response.body().contains("scale facet"),
-            "Response body must report temporal scale missing diagnostic: " + response.body());
+        assertTrue(response.body().contains("E008") && response.body().contains("ERR_MISSING_TEMPORAL_FACET"),
+            "Response body must report E008 / ERR_MISSING_TEMPORAL_FACET diagnostic: " + response.body());
     }
 
     @Test
@@ -508,8 +497,8 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_DISCRETE_BOUND_KIND_PROHIBITED") || response.body().contains("cannot use #maxIncl"),
-            "Response body must report continuous bound kind diagnostic: " + response.body());
+        assertTrue(response.body().contains("ERR_DISCRETE_BOUND_KIND_PROHIBITED"),
+            "Response body must report ERR_DISCRETE_BOUND_KIND_PROHIBITED diagnostic: " + response.body());
     }
 
     @Test
@@ -536,7 +525,7 @@ public class StvnCoreV200AlignmentIntegrationTest {
         HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
 
         assertEquals(422, response.statusCode());
-        assertTrue(response.body().contains("ERR_DATETIME_MODE_INVALID") || response.body().contains("mode facet"),
-            "Response body must report datetime mode invalid diagnostic: " + response.body());
+        assertTrue(response.body().contains("E008") && response.body().contains("ERR_MISSING_TEMPORAL_FACET"),
+            "Response body must report E008 / ERR_MISSING_TEMPORAL_FACET diagnostic: " + response.body());
     }
 }

@@ -1,12 +1,13 @@
 package org.stvnadore.repository.ports;
 
+import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 
 import java.util.Optional;
 
 /**
- * Port interface for indexing schema metadata in the relational catalog.
+ * Port interface for indexing schema metadata and pure-IR symbol projections in the relational catalog.
  */
 public interface IndexRepositoryPort {
     /**
@@ -17,6 +18,21 @@ public interface IndexRepositoryPort {
      * @throws DuplicateIndexException if a schema_name or cas_hash unique constraint is violated
      */
     void save(SchemaMetadata metadata, String sourceText) throws DuplicateIndexException;
+
+    /**
+     * Inserts a new schema metadata record, records the author source audit, and atomically projects
+     * all nominal types and typed constants from the lowered {@link StvnDefsCatalog} into
+     * {@code schema_symbol_catalog} without 32-bit or 64-bit numeric truncation.
+     *
+     * @param metadata    the compiled schema metadata
+     * @param sourceText  canonical or author-submitted STVN definitions source text
+     * @param defsCatalog lowered pure-IR definitions catalog containing nominal types and constants
+     * @throws DuplicateIndexException if a schema_name or cas_hash unique constraint is violated
+     */
+    default void save(SchemaMetadata metadata, String sourceText, StvnDefsCatalog defsCatalog)
+            throws DuplicateIndexException {
+        save(metadata, sourceText);
+    }
 
     /**
      * Checks if a schema record exists with the given 64-character CAS hash.
