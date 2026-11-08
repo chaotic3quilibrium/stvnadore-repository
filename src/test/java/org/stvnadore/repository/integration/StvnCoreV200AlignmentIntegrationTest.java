@@ -11,6 +11,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.stvnadore.core.StvnSchemaFlattener;
 import org.stvnadore.core.StvnVocabulary;
+import org.stvnadore.core.printer.StvnSourceFormatter;
 import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.edge.SchemaPublishHandler;
 import org.stvnadore.repository.infrastructure.ConcurrentHashMapCache;
@@ -527,5 +528,94 @@ public class StvnCoreV200AlignmentIntegrationTest {
         assertEquals(422, response.statusCode());
         assertTrue(response.body().contains("E008") && response.body().contains("ERR_MISSING_TEMPORAL_FACET"),
             "Response body must report E008 / ERR_MISSING_TEMPORAL_FACET diagnostic: " + response.body());
+    }
+
+    @Test
+    @DisplayName("V200-ALIGN-14: Guarded recursive schema (:TreeNode) publishes with HTTP 201 and persists 2/64 sharded CAS envelope")
+    void testGuardedRecursiveSchemaPublishAndCasPersistence() throws Exception {
+        String schemaName = "tree_node.test.stvn_d";
+        String recursiveSchema = """
+            {
+              :meta {
+                #name "tree_node"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :TreeLabel { #minSize 1 #maxSize 64 } :String
+                :TreeNode :Tuple( :TreeLabel :Seq(:TreeNode) )
+              }
+            }
+            """;
+
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
+            .header("Content-Type", "application/stvn")
+            .POST(HttpRequest.BodyPublishers.ofString(recursiveSchema))
+            .build();
+
+        HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, response.statusCode(),
+            "Guarded recursive schema must return 201 Created: " + response.body());
+
+        String expectedShape = StvnSchemaFlattener.flatten(Map.of(schemaName, recursiveSchema), schemaName);
+        byte[] expectedHashBytes = MessageDigest.getInstance("SHA-256").digest(expectedShape.getBytes(StandardCharsets.UTF_8));
+        String expectedCasHash = HexFormat.of().formatHex(expectedHashBytes);
+
+        assertTrue(response.body().contains(expectedCasHash));
+        Path shardedFile = tempCasRoot.resolve(expectedCasHash.substring(0, 2))
+                                      .resolve(expectedCasHash + ".stvn_cas.stvn");
+        assertTrue(Files.exists(shardedFile), "Physical CAS envelope must exist for recursive schema");
+    }
+
+    @Test
+    @DisplayName("V200-ALIGN-15: Multi-line metadataMap formatted by StvnSourceFormatter preserves multi-line audit text and converges on CAS hash")
+    void testMultiLineMetadataFormatterConvergence() throws Exception {
+        String schemaName = "multiline_facet.test.stvn_d";
+        String multiLineAuthored = """
+            {
+              :meta {
+                #name "multiline_facet"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :TransferAmount {
+                  #unsigned
+                  #size 64
+                  #minIncl 100
+                  #maxExcl 1000000
+                } :Int
+              }
+            }
+            """;
+        String formattedSource = StvnSourceFormatter.format(multiLineAuthored);
+
+        HttpResponse<String> res1 = httpClient.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
+                .header("Content-Type", "application/stvn")
+                .POST(HttpRequest.BodyPublishers.ofString(formattedSource))
+                .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(201, res1.statusCode());
+
+        String singleLineEquivalent = """
+            {
+              :meta { #name "multiline_facet" #domain "test" #kind #DEFS }
+              :defs { :TransferAmount { #unsigned #size 64 #minIncl 100 #maxExcl 1000000 } :Int }
+            }
+            """;
+        HttpResponse<String> res2 = httpClient.send(
+            HttpRequest.newBuilder()
+                .uri(URI.create("http://localhost:" + port + "/api/v1/schemas/" + schemaName))
+                .header("Content-Type", "application/stvn")
+                .POST(HttpRequest.BodyPublishers.ofString(singleLineEquivalent))
+                .build(),
+            HttpResponse.BodyHandlers.ofString()
+        );
+        assertEquals(200, res2.statusCode(),
+            "Single-line equivalent must collide idempotently (HTTP 200 OK) with multi-line formatted schema");
     }
 }

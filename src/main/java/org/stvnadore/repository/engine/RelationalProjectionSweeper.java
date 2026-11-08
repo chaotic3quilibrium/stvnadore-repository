@@ -11,6 +11,7 @@ import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.core.ir.StvnDocumentKind;
 import org.stvnadore.core.ir.StvnDocumentMeta;
 import org.stvnadore.core.ir.StvnValue;
+import org.stvnadore.repository.SimpleSchemaRepositoryEngine;
 import org.stvnadore.repository.domain.CompileDiagnostic;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
@@ -188,6 +189,11 @@ public class RelationalProjectionSweeper implements Runnable {
                 if (innerDoc.hasIncludes()) {
                     logger.error("Inner schema contains illegal " + StvnVocabulary.KEYWORD_INCLUDE + " directive: {}", schemaName);
                     quarantine(casHash, "ILLEGAL_INCLUDES_IN_FLAT_SCHEMA");
+                    continue;
+                }
+                if (SimpleSchemaRepositoryEngine.containsPoisonedSchema(innerDoc.defs())) {
+                    logger.error("Inner schema contains unrecovered PoisonedSchema nodes for {}", schemaName);
+                    quarantine(casHash, "INVALID_INNER_AST");
                     continue;
                 }
 

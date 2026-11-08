@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.stvnadore.core.StvnCompilationResult;
 import org.stvnadore.core.StvnCompiler;
 import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.StvnSchemaFlattener;
 import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.core.binary.SchemaIdentityStrategy;
 import org.stvnadore.core.binary.StvnBinaryDecoder;
@@ -13,6 +14,8 @@ import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.core.ir.StvnDocumentKind;
 import org.stvnadore.core.ir.StvnDocumentMeta;
+import org.stvnadore.core.ir.StvnSchema;
+import org.stvnadore.core.printer.StvnSourceFormatter;
 import org.stvnadore.repository.domain.CompileDiagnostic;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.PublishRequest;
@@ -23,8 +26,10 @@ import org.stvnadore.repository.ports.IndexRepositoryPort;
 import org.stvnadore.repository.ports.VersionCatalogCache;
 import org.stvnadore.repository.support.StvnBinaryTestFixtures;
 
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -893,5 +898,142 @@ public class SimpleSchemaRepositoryEngineTest {
         }
         verifyNoInteractions(casStoragePort);
         verifyNoInteractions(indexRepositoryPort);
+    }
+
+    @Test
+    public void testPublishAcceptsGuardedRecursiveNominalSchema() {
+        String recursiveSchema = """
+            {
+              :meta {
+                #name "tree_node"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :TreeLabel { #minSize 1 #maxSize 64 } :String
+                :TreeNode :Tuple( :TreeLabel :Seq(:TreeNode) )
+              }
+            }
+            """;
+        PublishRequest request = new PublishRequest("tree_node.test.stvn_d", recursiveSchema);
+        when(indexRepositoryPort.findBySchemaName("tree_node.test.stvn_d")).thenReturn(Optional.empty());
+        when(indexRepositoryPort.findByCasHash(anyString())).thenReturn(Optional.empty());
+
+        PublishResult result = engine.publish(request);
+
+        PublishResult.Success success = assertInstanceOf(PublishResult.Success.class, result,
+            "Guarded recursive schema must succeed without false-positive PoisonedSchema rejection: " + result);
+        assertTrue(success.warnings().isEmpty());
+        assertTrue(success.metadata().shapeSignature().contains(":TreeNode")
+            && success.metadata().shapeSignature().contains(":Seq(:TreeNode)"),
+            "Flattened shape signature must contain recursive :TreeNode definition: " + success.metadata().shapeSignature());
+        verify(casStoragePort).write(eq(success.metadata().casHash()), any(byte[].class));
+        verify(indexRepositoryPort).save(eq(success.metadata()), eq(recursiveSchema), any(StvnDefsCatalog.class));
+    }
+
+    @Test
+    public void testContainsPoisonedSchemaDistinguishesBackEdgeGroundedAndUngroundedNodes() {
+        StvnSchema.TraitProfile defaultTraits = StvnSchema.TraitProfile.ofDefault(true, true);
+        StvnSchema.PoisonedSchema backEdge = new StvnSchema.PoisonedSchema(
+            Optional.of(":TreeNode"),
+            "__RECURSIVE_BACK_EDGE__",
+            Optional.empty(),
+            defaultTraits
+        );
+        StvnDefsCatalog cleanRecursiveCatalog = new StvnDefsCatalog(
+            Map.of(":TreeNode", new StvnSchema.SeqSchema(
+                Optional.of(":TreeNode"),
+                BigInteger.ZERO,
+                BigInteger.valueOf(100),
+                backEdge,
+                defaultTraits
+            )),
+            Map.of()
+        );
+        assertFalse(SimpleSchemaRepositoryEngine.containsPoisonedSchema(cleanRecursiveCatalog),
+            "Guarded recursive back-edge sentinel must not be treated as a poisoned schema");
+
+        StvnSchema.PoisonedSchema groundedPoison = new StvnSchema.PoisonedSchema(
+            Optional.of(":Broken"),
+            "E009",
+            Optional.of(new StvnSchema.BooleanSchema(Optional.empty(), defaultTraits)),
+            defaultTraits
+        );
+        assertTrue(groundedPoison.isGrounded());
+        assertFalse(groundedPoison.isUngrounded());
+        StvnDefsCatalog groundedCatalog = new StvnDefsCatalog(
+            Map.of(":Broken", groundedPoison),
+            Map.of()
+        );
+        assertTrue(SimpleSchemaRepositoryEngine.containsPoisonedSchema(groundedCatalog));
+
+        StvnSchema.PoisonedSchema ungroundedPoison = new StvnSchema.PoisonedSchema(
+            Optional.of(":CycleAlpha"),
+            "E007",
+            Optional.empty(),
+            defaultTraits
+        );
+        assertTrue(ungroundedPoison.isUngrounded());
+        assertFalse(ungroundedPoison.isGrounded());
+        StvnDefsCatalog ungroundedCatalog = new StvnDefsCatalog(
+            Map.of(":CycleAlpha", ungroundedPoison),
+            Map.of()
+        );
+        assertTrue(SimpleSchemaRepositoryEngine.containsPoisonedSchema(ungroundedCatalog));
+    }
+
+    @Test
+    public void testPublishMultiLineFormattedMetadataConvergesToIdenticalCasHash() {
+        String multiLineSource = """
+            {
+              :meta {
+                #name "multiline_meta"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :AccountId {
+                  #unsigned
+                  #size 64
+                  #minIncl 1
+                } :Int
+              }
+            }
+            """;
+        String formattedMultiLine = StvnSourceFormatter.format(multiLineSource);
+        assertTrue(formattedMultiLine.contains("#unsigned\n"),
+            "StvnSourceFormatter must preserve multi-line metadataMap layout");
+
+        String singleLineSource = "{ :meta { #name \"multiline_meta\" #domain \"test\" #kind #DEFS } :defs { :AccountId { #unsigned #size 64 #minIncl 1 } :Int } }";
+        String shapeFromMultiLine = StvnSchemaFlattener.flatten(
+            Map.of("multiline_meta.test.stvn_d", formattedMultiLine), "multiline_meta.test.stvn_d");
+        String shapeFromSingleLine = StvnSchemaFlattener.flatten(
+            Map.of("multiline_meta.test.stvn_d", singleLineSource), "multiline_meta.test.stvn_d");
+        assertEquals(shapeFromSingleLine, shapeFromMultiLine);
+    }
+
+    @Test
+    public void testPublishRejectsOutOfOrderMultiLineMetadataFacets() {
+        String outOfOrderMultiLine = """
+            {
+              :meta {
+                #name "bad_order"
+                #domain "test"
+                #kind #DEFS
+              }
+              :defs {
+                :AccountId {
+                  #minIncl 1
+                  #size 64
+                  #unsigned
+                } :Int
+              }
+            }
+            """;
+        PublishResult result = engine.publish(new PublishRequest("bad_order.test.stvn_d", outOfOrderMultiLine));
+        PublishResult.ValidationError error = assertInstanceOf(PublishResult.ValidationError.class, result);
+        assertTrue(error.diagnostics().stream().anyMatch(d ->
+            "E008".equals(d.canonicalCode()) && "ERR_FACET_ORDER_VIOLATION".equals(d.symbolicId())),
+            "Expected E008 / ERR_FACET_ORDER_VIOLATION diagnostic: " + error.diagnostics());
     }
 }

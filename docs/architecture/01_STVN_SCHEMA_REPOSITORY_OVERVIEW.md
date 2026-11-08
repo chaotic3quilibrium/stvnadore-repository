@@ -104,7 +104,7 @@ All incoming flat schemas must carry an approved hermetic schema extension:
 * Submissions carrying modular definition extension `.stvn_di` fail closed with `E005` (`ERR_INCLUDES_PROHIBITED_IN_FLAT_DOCUMENT`).
 * Submissions carrying unrecognized or purged extensions fail closed with `E034` (`ERR_LEGACY_FILE_EXTENSION_PURGED`).
 * Submissions carrying instance extensions (`.stvn`, `.stvn_b`, `.stvn_i`) fail closed with `E031` (`ERR_MALFORMED_SCHEMA_IN_ENVELOPE`).
-* Submissions carrying bare dotfiles or `>= 3` stem segments fail closed with `E032` (`ERR_INVALID_FILENAME_STEM`).
+* Submissions carrying bare dotfiles or `>= 3` stem segments fail closed with `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`).
 
 ### Accumulating Pure-IR Compilation & Zero-Tab Invariant
 The engine compiles textual schemas via `StvnCompiler.compile(sourceText, schemaName, StvnParserConfig.DEFAULT)` and binary frames via `StvnCompiler.compile(binaryPayload, schemaName, StvnParserConfig.DEFAULT)`:
@@ -118,7 +118,7 @@ Following compilation into `org.stvnadore.core.ir.StvnDocument`, the engine veri
 * **Explicit `#name` and `#domain`:** `:meta` must declare non-empty `#name` and `#domain` values matching `^[a-zA-Z0-9_-]{1,64}$`. Anonymous `:meta` blocks fail closed with `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`) pinned directly to `StvnDocumentMeta.sourceSpan()`.
 * **Kind Enforcement:** `:meta` must declare `#kind #DEFS` (`StvnDocumentKind.DEFS`). Top-level `#kind #BODY` fails closed with `E031` (`ERR_DOCUMENT_KIND_MISMATCH`).
 * **Stem Slot 0 Matching:** Declared `#name` must equal stem slot 0 of the filename. Core warning `W001` (`WARN_DOCUMENT_NAME_MISMATCH`) promotes to repository Gate 2 error `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`) preserving exact token coordinates.
-* **Stem Slot 1 Matching:** When the filename includes a domain segment in stem slot 1 (`<name>.<domain>.stvn_d`), declared `#domain` must match stem slot 1 (`E033` / `ERR_DOCUMENT_DOMAIN_MISMATCH`).
+* **Stem Slot 1 Matching:** When the filename includes a domain segment in stem slot 1 (`<name>.<domain>.stvn_d`), declared `#domain` must match stem slot 1 (`E031` / `ERR_SCHEMA_IDENTITY_MISMATCH`).
 * **Structural Purity:** `StvnDocument` must satisfy `hasDefsSection() && !hasRootType() && !hasPayload() && !hasIncludes()`.
 
 ### Canonical Flattening & Exported Interface Retention
@@ -182,14 +182,14 @@ Index:
 ### Table: schema_symbol_catalog
 | Column                  | Type         | Constraints                | Description                                                          |
 |:------------------------|:-------------|:---------------------------|:---------------------------------------------------------------------|
-| `schema_name`           | VARCHAR(255) | PRIMARY KEY, FOREIGN KEY   | Owning schema name (`ON DELETE CASCADE`)                             |
+| `schema_name`           | VARCHAR(255) | PRIMARY KEY, FOREIGN KEY   | Owning schema name (`ON DELETE RESTRICT`)                            |
 | `symbol_fqni`           | VARCHAR(512) | PRIMARY KEY                | Fully qualified nominal type (`:Type`) or constant (`#CONST`)        |
 | `symbol_category`       | VARCHAR(16)  | NOT NULL                   | `TYPE` or `CONSTANT`                                                 |
-| `root_kind`             | VARCHAR(32)  | NOT NULL                   | Pure-IR primitive or composite kind (`:Int`, `:Float`, `:DateTime`, `:Tuple`, etc.) |
+| `root_kind`             | VARCHAR(64)  | NOT NULL                   | Pure-IR primitive or composite kind (`:Int`, `:Float`, `:DateTime`, `:Tuple`, etc.) |
 | `is_unsigned`           | BOOLEAN      | NOT NULL DEFAULT FALSE     | True when `:Int` declares `#unsigned`                                |
 | `is_exact_decimal`      | BOOLEAN      | NOT NULL DEFAULT FALSE     | True when `:Float` declares `#exact`                                 |
 | `numeric_capacity_text` | TEXT         | NULL                       | Lossless bit-width or decimal digit capacity (`BigInteger.toString()`) |
-| `temporal_qualifier`    | VARCHAR(16)  | NULL                       | `#s`, `#ms`, `#us`, `#ns` (`:TimeEpoch`) or `#offset`, `#zoned`, `#audited` (`:DateTime`) |
+| `temporal_qualifier`    | VARCHAR(32)  | NULL                       | `#s`, `#ms`, `#us`, `#ns` (`:TimeEpoch`) or `#offset`, `#zoned`, `#audited` (`:DateTime`) |
 | `iana_zone`             | VARCHAR(128) | NULL                       | Exact IANA zone identifier for `#zoned` and `#audited` `:DateTime` constants |
 | `exact_numeric_text`    | TEXT         | NULL                       | Lossless `BigInteger` or `BigDecimal` string for numeric and `:TimeEpoch` constants |
 | `canonical_value_text`  | TEXT         | NULL                       | Canonical STVN representation of the pure-IR constant value          |

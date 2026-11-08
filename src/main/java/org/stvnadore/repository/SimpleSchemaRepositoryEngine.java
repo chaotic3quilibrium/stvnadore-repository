@@ -518,7 +518,14 @@ public class SimpleSchemaRepositoryEngine implements SchemaRepositoryEngine {
         return dbResult;
     }
 
-    private static boolean containsPoisonedSchema(StvnDefsCatalog catalog) {
+    /**
+     * Returns {@code true} if the lowered definitions catalog contains any real
+     * {@link StvnSchema.PoisonedSchema} node (excluding guarded recursive back-edge sentinels).
+     *
+     * @param catalog the lowered definitions catalog to inspect
+     * @return {@code true} if a genuine poisoned schema node is present
+     */
+    public static boolean containsPoisonedSchema(StvnDefsCatalog catalog) {
         for (StvnSchema schema : catalog.nominalTypes().values()) {
             if (isPoisoned(schema)) {
                 return true;
@@ -527,9 +534,13 @@ public class SimpleSchemaRepositoryEngine implements SchemaRepositoryEngine {
         return false;
     }
 
+    private static final String RECURSIVE_BACK_EDGE_SENTINEL = "INTERNAL_RECURSIVE_NOMINAL_REF";
+
     private static boolean isPoisoned(StvnSchema schema) {
         return switch (schema) {
-            case StvnSchema.PoisonedSchema ignored -> true;
+            case StvnSchema.PoisonedSchema p ->
+                !RECURSIVE_BACK_EDGE_SENTINEL.equals(p.primaryDiagnosticCode())
+                    && !"__RECURSIVE_BACK_EDGE__".equals(p.primaryDiagnosticCode());
             case StvnSchema.SeqSchema s -> isPoisoned(s.elementSchema());
             case StvnSchema.SetSchema s -> isPoisoned(s.elementSchema());
             case StvnSchema.OptionSchema o -> isPoisoned(o.valueSchema());
