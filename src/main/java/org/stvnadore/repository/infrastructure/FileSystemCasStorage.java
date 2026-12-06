@@ -5,16 +5,20 @@ import org.stvnadore.repository.ports.CasStoragePort;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
- * FileSystem implementation of CasStoragePort.
- * Implements 2/62 path sharding: {@code <root>/<hash_prefix_2>/<hash_suffix_62>.stvn_cas}.
+ * Filesystem implementation of {@link CasStoragePort}.
+ * Enforces clean-sheet STVN 2.0.0 2/64 path sharding:
+ * {@code <root>/<hash_prefix_2>/<full_hash_64>.stvn_cas.stvn}.
  */
 public class FileSystemCasStorage implements CasStoragePort {
+    private static final Pattern HEX_64_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
     private final Path root;
 
     /**
-     * Constructs a new FileSystemCasStorage rooted at the given directory.
+     * Constructs a new {@link FileSystemCasStorage} rooted at the given directory.
      *
      * @param root the base storage directory path
      */
@@ -24,8 +28,8 @@ public class FileSystemCasStorage implements CasStoragePort {
 
     @Override
     public void write(String casHash, byte[] content) {
-        if (casHash == null || casHash.length() != 64) {
-            throw new IllegalArgumentException("Invalid CAS hash. Expected 64-char hex string, got: " + casHash);
+        if (casHash == null || !HEX_64_PATTERN.matcher(casHash).matches()) {
+            throw new IllegalArgumentException("Invalid CAS hash. Expected 64-character hex string, got: " + casHash);
         }
         Path targetFile = getPathForHash(casHash);
         if (Files.exists(targetFile)) {
@@ -42,8 +46,8 @@ public class FileSystemCasStorage implements CasStoragePort {
 
     @Override
     public byte[] read(String casHash) {
-        if (casHash == null || casHash.length() != 64) {
-            throw new IllegalArgumentException("Invalid CAS hash. Expected 64-char hex string, got: " + casHash);
+        if (casHash == null || !HEX_64_PATTERN.matcher(casHash).matches()) {
+            throw new IllegalArgumentException("Invalid CAS hash. Expected 64-character hex string, got: " + casHash);
         }
         Path targetFile = getPathForHash(casHash);
         try {
@@ -57,23 +61,14 @@ public class FileSystemCasStorage implements CasStoragePort {
     }
 
     /**
-     * Computes the 2/62 sharded file path for a 64-character CAS hash.
+     * Computes the normalized 2/64 sharded file path for a 64-character CAS hash.
      *
-     * @param casHash 64-character lowercase hexadecimal hash
-     * @return resolved path on disk
+     * @param casHash 64-character hexadecimal hash
+     * @return resolved path on disk: {@code <root>/<prefix_2>/<full_hash_64>.stvn_cas.stvn}
      */
     public Path getPathForHash(String casHash) {
-        String prefix = casHash.substring(0, 2);
-        String suffix = casHash.substring(2);
-        return root.resolve(prefix).resolve(suffix + ".stvn_cas");
-    }
-
-    /**
-     * Returns the root storage directory path.
-     *
-     * @return root storage directory
-     */
-    public Path getRoot() {
-        return root;
+        String normalized = casHash.toLowerCase(Locale.ROOT);
+        String prefix = normalized.substring(0, 2);
+        return root.resolve(prefix).resolve(normalized + ".stvn_cas.stvn");
     }
 }

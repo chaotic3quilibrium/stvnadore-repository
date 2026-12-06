@@ -34,6 +34,6 @@ public class ConcurrentHashMapCache implements VersionCatalogCache {
     }
 
     private String buildKey(String schemaName, String shapeSignature) {
-        return schemaName + ":" + shapeSignature;
+        return schemaName + ':' + shapeSignature;
     }
 }

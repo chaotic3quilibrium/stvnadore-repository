@@ -9,7 +9,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class FileSystemCasStorageTest {
 
@@ -30,10 +33,9 @@ public class FileSystemCasStorageTest {
 
         storage.write(casHash, content);
 
-        // Verify file exists under 2/62 sharded directory hierarchy: <root>/<prefix_2>/<suffix_62>.stvn_cas
+        // Verify file exists under 2/64 sharded directory hierarchy: <root>/<prefix_2>/<full_hash_64>.stvn_cas.stvn
         String prefix = casHash.substring(0, 2);
-        String suffix = casHash.substring(2);
-        Path expectedFile = tempDir.resolve(prefix).resolve(suffix + ".stvn_cas");
+        Path expectedFile = tempDir.resolve(prefix).resolve(casHash + ".stvn_cas.stvn");
         assertTrue(Files.exists(expectedFile));
         assertArrayEquals(content, Files.readAllBytes(expectedFile));
 
@@ -43,13 +45,24 @@ public class FileSystemCasStorageTest {
     }
 
     @Test
+    public void testNonCanonicalFileNamesAreIgnoredWithoutLegacyShims() throws IOException {
+        String casHash = "ab1216bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        String prefix = casHash.substring(0, 2);
+        Path dir = tempDir.resolve(prefix);
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve(casHash + ".txt"), "unrecognized artifact");
+
+        assertNull(storage.read(casHash), "Storage must read exclusively <prefix_2>/<hash_64>.stvn_cas.stvn");
+    }
+
+    @Test
     public void testWriteImmutabilityGuard() throws IOException {
         String casHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         byte[] originalContent = "original content".getBytes(StandardCharsets.UTF_8);
         byte[] modifiedContent = "mutated content".getBytes(StandardCharsets.UTF_8);
 
         storage.write(casHash, originalContent);
-        // Attempting to overwrite existing hash should be ignored (write-immutability guard)
+        // Attempting to overwrite existing hash is ignored (write-immutability guard)
         storage.write(casHash, modifiedContent);
 
         byte[] readContent = storage.read(casHash);
@@ -67,5 +80,8 @@ public class FileSystemCasStorageTest {
     public void testInvalidHashThrowsException() {
         assertThrows(IllegalArgumentException.class, () -> storage.write("abc", new byte[0]));
         assertThrows(IllegalArgumentException.class, () -> storage.read("abc"));
+        String nonHex64 = "zz7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assertThrows(IllegalArgumentException.class, () -> storage.write(nonHex64, new byte[0]));
+        assertThrows(IllegalArgumentException.class, () -> storage.read(nonHex64));
     }
 }
