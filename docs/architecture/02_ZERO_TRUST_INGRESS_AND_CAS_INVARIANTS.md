@@ -2,7 +2,7 @@
 
 - **Document ID**: STVN-SPEC-REPO-02  
 - **Status**: Canonical Architecture Specification  
-- **Version**: 2.0.0-SNAPSHOT  
+- **Version**: 2.0.0  
 - **Compliance**: Mandatory for all STVN ecosystem server and repository implementations.  
 - **Governing Standard**: Simplified Technical English (STE-01 through STE-07)
 
@@ -41,7 +41,7 @@
 
 ## 1. Architectural Purpose & Scope
 
-This document specifies the ingress boundary security invariants, wire governance, and Content-Addressable Storage (CAS) non-collision guarantees for `stvnadore-repository` baseline `2.0.0-SNAPSHOT`.
+This document specifies the ingress boundary security invariants, wire governance, and Content-Addressable Storage (CAS) non-collision guarantees for `stvnadore-repository` baseline `2.0.0`.
 
 The server enforces four core perimeter invariants:
 1. **Perimeter Payload Capacity Bound:** Enforces strict 16 MiB limits (`DEFAULT_UNBOUNDED_STRING_CAPACITY`) on both text schemas and binary streams before parsing.

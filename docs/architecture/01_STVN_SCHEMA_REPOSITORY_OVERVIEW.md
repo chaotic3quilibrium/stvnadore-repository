@@ -2,7 +2,7 @@
 
 - **Document ID**: STVN-SPEC-REPO-01
 - **Status**: Canonical Architecture Specification
-- **Version**: 2.0.0-SNAPSHOT
+- **Version**: 2.0.0
 - **Compliance**: Mandatory for all STVN ecosystem server implementations.
 
 ---

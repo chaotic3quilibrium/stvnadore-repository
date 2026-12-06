@@ -1,6 +1,6 @@
 # STVN Schema Repository Server (`stvnadore-repository`)
 
-[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-2.0.0--SNAPSHOT-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
+[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-2.0.0-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
 [![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-blue.svg)](https://openjdk.org/projects/jdk/21/)
 [![Javalin Framework](https://img.shields.io/badge/Javalin-6.3.0-purple.svg)](https://javalin.io/)
 [![Storage Topology](https://img.shields.io/badge/Storage-2%2F64%20CAS%20Sharding-orange.svg)]()
@@ -10,7 +10,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
 
 ---
 
-- Version: 2.0.0-SNAPSHOT
+- Version: 2.0.0 - 2026.12.06
 
 ---
 
@@ -53,7 +53,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
     * [FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-core-to-an-apache-20-license)
     * [I'm not looking to win the lottery, I just don't want to work for free](#im-not-looking-to-win-the-lottery-i-just-dont-want-to-work-for-free)
 * [Version History](#version-history)
-  * [v2.0.0-SNAPSHOT](#v200-snapshot)
+  * [v2.0.0](#v200)
 <!-- TOC -->
 
 ---
@@ -420,9 +420,10 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 
 # Version History
 
-## v2.0.0-SNAPSHOT
+## v2.0.0
 
-- Clean-sheet STVN 2.0.0 Pure-IR architecture synchronized with `stvnadore-core:2.0.0-SNAPSHOT`.
+- 2026.12.06
+- Clean-sheet STVN 2.0.0 Pure-IR architecture synchronized with `stvnadore-core:2.0.0`.
 - Replaced all ANTLR CST, lexer, parser, and legacy AST inspection with `StvnCompiler.compile` and immutable `org.stvnadore.core.ir.*` records (`StvnDocument`, `StvnDefsCatalog`, `StvnDocumentMeta`, `StvnSchema`, `StvnValue`).
 - Enforced CPU-bias-free STVN 2.0.0 capacity bounds (`StvnVocabulary.DEFAULT_MAX_SIZE = 16,777,216` Unicode code points and `StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES = 67,108,864` UTF-8 bytes) with structured `E012` (`ERR_CAPACITY_OVERFLOW`) `CompileDiagnostic` reporting.
 - Standardized physical CAS storage exclusively on 2/64 `<prefix_2>/<full_hash_64>.stvn_cas.stvn` sharding with `#domain "stvn_cas"` envelopes unpacked via `StvnParserConfig.SYSTEM_DEFAULT`.
