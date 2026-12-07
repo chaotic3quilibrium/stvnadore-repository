@@ -68,7 +68,7 @@ flowchart TD
     Cap -->|"Overflow"| ErrCap["HTTP 422 ValidationError (E012 ERR_CAPACITY_OVERFLOW)"]
     Cap -->|"Valid"| Gate1
     Gate1 -->|"Modular Extension (.stvn_di)"| ErrMod["HTTP 422 ValidationError (E005 ERR_INCLUDES_PROHIBITED_IN_FLAT_DOCUMENT)"]
-    Gate1 -->|"Unrecognized Extension"| ErrExt["HTTP 422 ValidationError (E031 or E034)"]
+    Gate1 -->|"Unrecognized Extension or Invalid Stem"| ErrExt["HTTP 422 ValidationError (E031, E032, or E034)"]
     Gate1 -->|"Valid"| Compile
     Compile -->|"Diagnostics or Tabs"| ErrCompile["HTTP 422 ValidationError (Accumulated CompileDiagnostic List)"]
     Compile -->|"Clean Pure IR"| Gate2
@@ -103,8 +103,8 @@ All incoming flat schemas must carry an approved hermetic schema extension:
 * `schemaName.endsWith(".stvn_d")` for textual schemas or `schemaName.endsWith(".stvn_bd")` for binary schemas.
 * Submissions carrying modular definition extension `.stvn_di` fail closed with `E005` (`ERR_INCLUDES_PROHIBITED_IN_FLAT_DOCUMENT`).
 * Submissions carrying unrecognized or purged extensions fail closed with `E034` (`ERR_LEGACY_FILE_EXTENSION_PURGED`).
-* Submissions carrying instance extensions (`.stvn`, `.stvn_b`, `.stvn_i`) fail closed with `E031` (`ERR_MALFORMED_SCHEMA_IN_ENVELOPE`).
-* Submissions carrying bare dotfiles or `>= 3` stem segments fail closed with `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`).
+* Submissions carrying instance extensions (`.stvn`, `.stvn_b`, `.stvn_i`) fail closed with `E031` (`ERR_DOCUMENT_KIND_MISMATCH`).
+* Submissions carrying bare dotfiles or `>= 3` stem segments fail closed with `E032` (`ERR_INVALID_FILENAME_STEM`).
 
 ### Accumulating Pure-IR Compilation & Zero-Tab Invariant
 The engine compiles textual schemas via `StvnCompiler.compile(sourceText, schemaName, StvnParserConfig.DEFAULT)` and binary frames via `StvnCompiler.compile(binaryPayload, schemaName, StvnParserConfig.DEFAULT)`:
@@ -118,7 +118,7 @@ Following compilation into `org.stvnadore.core.ir.StvnDocument`, the engine veri
 * **Explicit `#name` and `#domain`:** `:meta` must declare non-empty `#name` and `#domain` values matching `^[a-zA-Z0-9_-]{1,64}$`. Anonymous `:meta` blocks fail closed with `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`) pinned directly to `StvnDocumentMeta.sourceSpan()`.
 * **Kind Enforcement:** `:meta` must declare `#kind #DEFS` (`StvnDocumentKind.DEFS`). Top-level `#kind #BODY` fails closed with `E031` (`ERR_DOCUMENT_KIND_MISMATCH`).
 * **Stem Slot 0 Matching:** Declared `#name` must equal stem slot 0 of the filename. Core warning `W001` (`WARN_DOCUMENT_NAME_MISMATCH`) promotes to repository Gate 2 error `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`) preserving exact token coordinates.
-* **Stem Slot 1 Matching:** When the filename includes a domain segment in stem slot 1 (`<name>.<domain>.stvn_d`), declared `#domain` must match stem slot 1 (`E031` / `ERR_SCHEMA_IDENTITY_MISMATCH`).
+* **Stem Slot 1 Matching:** When the filename includes a domain segment in stem slot 1 (`<name>.<domain>.stvn_d`), declared `#domain` must match stem slot 1 (`E033` / `ERR_DOCUMENT_DOMAIN_MISMATCH`).
 * **Structural Purity:** `StvnDocument` must satisfy `hasDefsSection() && !hasRootType() && !hasPayload() && !hasIncludes()`.
 
 ### Canonical Flattening & Exported Interface Retention
@@ -164,20 +164,21 @@ Raw schema sources wrap inside a system-governed `#domain "stvn_cas"` STVN tuple
 | `created_at`      | TIMESTAMP WITH TIME ZONE | DEFAULT CURRENT_TIMESTAMP  | Initial registration timestamp                    |
 
 Indexes:
-* `idx_version_catalog_shape ON version_catalog (shape_signature)`
-* `idx_version_catalog_domain_name ON version_catalog (domain, schema_name)`
+* `CREATE INDEX IF NOT EXISTS idx_version_catalog_domain_name ON version_catalog (domain, schema_name);`
+* `CREATE INDEX IF NOT EXISTS idx_version_catalog_cas_hash ON version_catalog (cas_hash);`
+* `CREATE INDEX IF NOT EXISTS idx_version_catalog_shape ON version_catalog (shape_signature);`
 
 ### Table: schema_source_audit
 | Column        | Type                             | Constraints               | Description                     |
 |:--------------|:---------------------------------|:--------------------------|:--------------------------------|
 | `audit_id`    | BIGINT GENERATED ALWAYS AS IDENTITY | PRIMARY KEY            | Monotonic audit sequence number |
-| `schema_name` | VARCHAR(255)                     | NOT NULL, FOREIGN KEY     | Registered schema name          |
+| `schema_name` | VARCHAR(255)                     | NOT NULL, FOREIGN KEY     | Registered schema name (`ON DELETE RESTRICT`) |
 | `cas_hash`    | VARCHAR(64)                      | NOT NULL                  | Content hash                    |
 | `source_text` | TEXT                             | NOT NULL                  | Author-submitted source code    |
 | `created_at`  | TIMESTAMP WITH TIME ZONE         | DEFAULT CURRENT_TIMESTAMP | Publication timestamp           |
 
 Index:
-* `idx_schema_source_audit_hash ON schema_source_audit (cas_hash)`
+* `CREATE INDEX IF NOT EXISTS idx_schema_source_audit_hash ON schema_source_audit (cas_hash);`
 
 ### Table: schema_symbol_catalog
 | Column                  | Type         | Constraints                | Description                                                          |
@@ -195,7 +196,7 @@ Index:
 | `canonical_value_text`  | TEXT         | NULL                       | Canonical STVN representation of the pure-IR constant value          |
 
 Index:
-* `idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni)`
+* `CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);`
 
 ---
 
@@ -275,7 +276,7 @@ Index:
 |:----------------------------------|:--------------------------|:--------------------------------------------------------------------------------------------|
 | `EMPTY_PAYLOAD`                   | Storage I/O               | CAS file exists on disk with 0 bytes.                                                       |
 | `CORRUPT_ENVELOPE`                | Outer Envelope            | Outer envelope fails `SYSTEM_DEFAULT` pure-IR compilation or `#domain "stvn_cas"` check.    |
-| `INVALID_TUPLE_FORMAT`            | Outer Envelope            | Envelope payload is not a 2-element `:Tuple(:SchemaName :StvnDef)`.                         |
+| `INVALID_TUPLE_FORMAT`            | Outer Envelope            | Envelope payload is not a 2-element `:Tuple(:SchemaName :StvnDef)` (`INVALID_TUPLE_ELEMENTS` if non-string slots). |
 | `INVALID_FILENAME_EXTENSION`      | Gate 1 Hygiene            | Embedded schema filename does not end with `.stvn_d`.                                       |
 | `ILLEGAL_INCLUDES_IN_FLAT_SCHEMA` | Gate 2 Structure          | Inner flat schema contains a prohibited `:include` directive (`E005`).                      |
 | `MALFORMED_INNER_STRUCTURE`       | Gate 2 Structure          | Inner document contains `:type` or `:body`, or omits `:defs` (`E031`).                      |

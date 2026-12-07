@@ -4,7 +4,7 @@
 **Status:** Canonical Architecture Specification  
 **Version:** `2.0.0`  
 **Target Repository:** `ij_stvnadore_repository` (`stvnadore-repository`)  
-**Target Version Baseline:** `2.0.0-SNAPSHOT`  
+**Target Version Baseline:** `2.0.0`  
 **Governing Standard:** Simplified Technical English (STE-01 through STE-07)  
 **Foundational Baselines:** `STVN_LANGUAGE_SPEC.md` (v2.0.0), `STVN-VOP-MANIFESTO.md`  
 
@@ -79,7 +79,7 @@ Under this theorem:
 Two schemas with identical physical layouts but distinct nominal type names or identities produce distinct CAS addresses. For example:
 
 ```stvn
-# Schema A: UserIdentity.stvn_d
+// Schema A: UserIdentity.identity.stvn_d
 {
   :meta {
     #name "UserIdentity"
@@ -93,7 +93,7 @@ Two schemas with identical physical layouts but distinct nominal type names or i
 ```
 
 ```stvn
-# Schema B: AccountIdentity.stvn_d
+// Schema B: AccountIdentity.identity.stvn_d
 {
   :meta {
     #name "AccountIdentity"
@@ -110,7 +110,7 @@ Both schemas define a 64-bit unsigned integer. However, `:UserId` and `:AccountI
 
 The repository mandates that `StvnSchemaFlattener` incorporate the collapsed hermetic `:meta` block, fully qualified nominal identifier, namespace path, and metadata facets into the SHA-256 digest preimage using zero-bracket padding. Consequently:
 
-$$\text{SHA-256}(\text{UserIdentity.stvn\_d}) \neq \text{SHA-256}(\text{AccountIdentity.stvn\_d})$$
+$$\text{SHA-256}(\text{UserIdentity.identity.stvn\_d}) \neq \text{SHA-256}(\text{AccountIdentity.identity.stvn\_d})$$
 
 ### 2.3 Binary Strategy `0x7` Resolution & Content Negotiation Invariant
 
@@ -167,21 +167,22 @@ CAS addresses consist of 64-character lowercase hexadecimal SHA-256 digests. To 
 
 ```
 <CAS_ROOT>/
-├── 4a/
-│   └── 4a1f8b3c...e890.stvn_cas.stvn
+├── 9c/
+│   └── 9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b.stvn_cas.stvn
 ├── 7b/
-│   └── 7b09c2a1...4412.stvn_cas.stvn
+│   └── 7b09c2a1e4d5f60718293a4b5c6d7e8f90123456789abcdef0123456789a4412.stvn_cas.stvn
 └── .quarantine/
-    └── 9e28...11.stvn_cas.stvn.1791663751.CORRUPT_ENVELOPE.quarantine
+    └── 9e28a0b1c2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbcc11.stvn_cas.stvn.1791663751.CORRUPT_ENVELOPE.quarantine
 ```
 
 #### 3.1.2 CAS Envelope Document Format
 Physical CAS files do not store bare source code. Files store an authoritative STVN document called the CAS envelope. The envelope records Document Identity (`#domain "stvn_cas"`, `#kind #BODY`), the nominal `.stvn_d` schema filename, verification tag, and source code:
 
 ```stvn
-{:meta{#name "4a1f8b3c...e890"#domain "stvn_cas"#kind #BODY}:defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}:type :Tuple(:SchemaName :StvnDef):body ("customer_profile.stvn_d" """[SHA256-4a1f8b3c...e890]
-{:meta{#name "customer_profile"#domain "crm"#kind #DEFS}:defs{:CustomerId {#unsigned #size 64} :Int :CustomerName {#minSize 1 #maxSize 128} :String}}
-[SHA256-4a1f8b3c...e890]""")}
+// 9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b.stvn_cas.stvn
+{:meta{#name "9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b"#domain "stvn_cas"#kind #BODY}:defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}:type :Tuple(:SchemaName :StvnDef):body ("customer_profile.crm.stvn_d" """[SHA256-9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b]
+{:meta{#name "customer_profile" #domain "crm" #kind #DEFS}:defs{:CustomerId{#unsigned #size 64}:Int :CustomerName{#minSize 1 #maxSize 128}:String}}
+[SHA256-9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b]""")}
 ```
 
 Envelope documents conform to STVN 2.0.0 standards:
@@ -208,8 +209,9 @@ CREATE TABLE IF NOT EXISTS version_catalog (
     CONSTRAINT uq_version_catalog_cas_hash UNIQUE (cas_hash)
 );
 
-CREATE INDEX IF NOT EXISTS idx_version_catalog_shape ON version_catalog (shape_signature);
 CREATE INDEX IF NOT EXISTS idx_version_catalog_domain_name ON version_catalog (domain, schema_name);
+CREATE INDEX IF NOT EXISTS idx_version_catalog_cas_hash ON version_catalog (cas_hash);
+CREATE INDEX IF NOT EXISTS idx_version_catalog_shape ON version_catalog (shape_signature);
 ```
 
 #### 3.2.2 Mandate for `uq_version_catalog_cas_hash`
@@ -243,17 +245,17 @@ CREATE TABLE IF NOT EXISTS schema_symbol_catalog (
     schema_name           VARCHAR(255) NOT NULL,
     symbol_fqni           VARCHAR(512) NOT NULL,
     symbol_category       VARCHAR(16)  NOT NULL,
-    root_kind             VARCHAR(32)  NOT NULL,
+    root_kind             VARCHAR(64)  NOT NULL,
     is_unsigned           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_exact_decimal      BOOLEAN      NOT NULL DEFAULT FALSE,
     numeric_capacity_text TEXT,
-    temporal_qualifier    VARCHAR(16),
+    temporal_qualifier    VARCHAR(32),
     iana_zone             VARCHAR(128),
     exact_numeric_text    TEXT,
     canonical_value_text  TEXT,
     CONSTRAINT pk_schema_symbol_catalog PRIMARY KEY (schema_name, symbol_fqni),
     CONSTRAINT fk_schema_symbol_catalog_schema FOREIGN KEY (schema_name)
-        REFERENCES version_catalog (schema_name) ON DELETE CASCADE
+        REFERENCES version_catalog (schema_name) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);
@@ -333,7 +335,7 @@ Ingress handlers enforce CPU-bias-free STVN 2.0.0 perimeter bounds prior to comp
 Schema filenames must strictly end with `.stvn_d` (for text) or `.stvn_bd` (for binary). The repository enforces fail-closed perimeter rejection on all other extensions:
 - `.stvn_di` $\rightarrow$ Rejected (`E005` / `ERR_INCLUDES_PROHIBITED_IN_FLAT_DOCUMENT`).
 - Unrecognized or purged extensions $\rightarrow$ Rejected (`E034` / `ERR_LEGACY_FILE_EXTENSION_PURGED`).
-- Instance payloads (`.stvn`, `.stvn_b`, `.stvn_i`) $\rightarrow$ Rejected (`E031` / `ERR_MALFORMED_SCHEMA_IN_ENVELOPE`).
+- Instance payloads (`.stvn`, `.stvn_b`, `.stvn_i`) $\rightarrow$ Rejected (`E031` / `ERR_DOCUMENT_KIND_MISMATCH`).
 - Bare dotfiles or `>= 3` stem segments $\rightarrow$ Rejected (`E032` / `ERR_INVALID_FILENAME_STEM`).
 
 ### 5.3 Gate 2: Pure-IR Document Identity & Bijectivity Enforcement

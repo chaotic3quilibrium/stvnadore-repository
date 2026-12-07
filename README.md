@@ -50,7 +50,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
   * [License](#license)
     * [GNU AFFERO GENERAL PUBLIC LICENSE](#gnu-affero-general-public-license)
     * [REALLY HATE the GNU AFFERO GENERAL PUBLIC LICENSE, a.k.a. AGPLv3?](#really-hate-the-gnu-affero-general-public-license-aka-agplv3)
-    * [FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-core-to-an-apache-20-license)
+    * [FYI, I'd prefer to move stvnadore-repository to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-repository-to-an-apache-20-license)
     * [I'm not looking to win the lottery, I just don't want to work for free](#im-not-looking-to-win-the-lottery-i-just-dont-want-to-work-for-free)
 * [Version History](#version-history)
   * [v2.0.0](#v200)
@@ -136,6 +136,7 @@ curl -X POST http://localhost:8080/api/v1/schemas/user_profile.crm.stvn_d \
 Where `user_profile.crm.stvn_d` contains:
 
 ```stvn
+// user_profile.crm.stvn_d
 {
   :meta {
     #name "user_profile"
@@ -389,7 +390,7 @@ export DB_AUTO_INIT="true"
 
 ## License
 
-### [GNU AFFERO GENERAL PUBLIC LICENSE](https://github.com/chaotic3quilibrium/stvnadore-core/blob/main/LICENSE.md)
+### [GNU AFFERO GENERAL PUBLIC LICENSE](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/LICENSE.md)
 
 The stvnadore-repository files are free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
@@ -404,13 +405,13 @@ You should have received a copy of the [GNU Affero General Public License](https
 - It was chosen entirely because of Amazon's/AWS's (and many other wealthy corporations) historic abuses and exploitation of FOSS (Free Open Source Software)
 - No Worries, I'd Love to Work with You
 
-If the AGPLv3 doesn't work for you, I would LOVE to work with you to generate a **custom/different/commercial/non-profit/government license** for stvnadore-core.
+If the AGPLv3 doesn't work for you, I would LOVE to work with you to generate a **custom/different/commercial/non-profit/government license** for stvnadore-repository.
 
 Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license you would prefer. I am happy to discuss this with you.
 
 ---
 
-### FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license
+### FYI, I'd prefer to move stvnadore-repository to an Apache 2.0 license
 
 ---
 
