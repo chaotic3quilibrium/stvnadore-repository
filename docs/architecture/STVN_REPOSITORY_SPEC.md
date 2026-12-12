@@ -4,7 +4,7 @@
 **Status:** Canonical Architecture Specification  
 **Version:** `2.0.0`  
 **Target Repository:** `ij_stvnadore_repository` (`stvnadore-repository`)  
-**Target Version Baseline:** `2.0.0-SNAPSHOT`  
+**Target Version Baseline:** `2.0.0`  
 **Governing Standard:** Simplified Technical English (STE-01 through STE-07)  
 **Foundational Baselines:** `STVN_LANGUAGE_SPEC.md` (v2.0.0), `STVN-VOP-MANIFESTO.md`  
 
@@ -15,6 +15,10 @@
 ### 1.1 The Ecosystem Role of the Schema Repository
 
 The STVN Schema Repository (`stvnadore-repository`) provides authoritative Content-Addressable Storage (CAS) and relational indexing services for the Strongly Typed Value Notation (STVN) ecosystem. The repository acts as the single source of truth for compiled schemas, nominal type declarations, Document Identity (`:meta`), lossless pure-IR symbol projection, and binary wire framing contracts.
+
+Live Link: [The Ecosystem Role of the Schema Repository](https://mermaid.live/view#pako:eNp1k9Fum0AQRX9lNE-OBA6xMbZ5iOQ6xLGUxNRLLbXZKprCBJBg110gDU3y7xW4VlKpedzZmXPv3dU8Y6wTRh8fCv0rzsjUEF1IIxUAwDWpVOw5vpMoot3t_fXidvVlsQruRRgsh2UCA9Gqmp4sWBkqSzIWhI1hWG8tWOqE4-pE4newh_b5i8SVfmSjKojaPUOUsTatxBfY8l6_F9kG4Uaso83265vMciFA1NpQyhYsqaZCpxasVWq4qmBFNfdKR9-7TfiXZu82oX2zuF1fBiLaHFiktMpjKmBHRcMQ_GzyRypYxfw_t2v1SCYnVVfvzXZKR7VjDWz7HAKV5oo79bzcFyzijEvqOqq81qY9XL-z-s_wciHuJIZZW_X-utSXecF9dIbB6NRzQWRkklylJx9CDs9zJ3HLBdW5Vh3qUIRBqKs6NSw-X8MpXI0-pARJ2qfo_YfNjyKvsitSScEGBttARPBJNyoh03YItDA1eYJ-bRq2sGRTUnfE5w4tsc64ZIk-SDScNE92rAttJEr1ihbuSX3TujxOG92kGfoPVFRsYbNPqOaLnFJDby2sEjZL3aga_UlPQP8Zn9CfusPJeDabuFNvPBp7ztjCFv3peOhMpjPHddyx43kj99XC372kM5xN3fl8Pp-eOWezmedZyEn3VTeHtei34_UPebkCWw)
+
+TinyURL Link: [The Ecosystem Role of the Schema Repository](https://tinyurl.com/3jcbzemy)
 
 ```mermaid
 flowchart TD
@@ -79,7 +83,7 @@ Under this theorem:
 Two schemas with identical physical layouts but distinct nominal type names or identities produce distinct CAS addresses. For example:
 
 ```stvn
-# Schema A: UserIdentity.stvn_d
+// Schema A: UserIdentity.identity.stvn_d
 {
   :meta {
     #name "UserIdentity"
@@ -93,7 +97,7 @@ Two schemas with identical physical layouts but distinct nominal type names or i
 ```
 
 ```stvn
-# Schema B: AccountIdentity.stvn_d
+// Schema B: AccountIdentity.identity.stvn_d
 {
   :meta {
     #name "AccountIdentity"
@@ -110,7 +114,7 @@ Both schemas define a 64-bit unsigned integer. However, `:UserId` and `:AccountI
 
 The repository mandates that `StvnSchemaFlattener` incorporate the collapsed hermetic `:meta` block, fully qualified nominal identifier, namespace path, and metadata facets into the SHA-256 digest preimage using zero-bracket padding. Consequently:
 
-$$\text{SHA-256}(\text{UserIdentity.stvn\_d}) \neq \text{SHA-256}(\text{AccountIdentity.stvn\_d})$$
+$$\text{SHA-256}(\text{UserIdentity.identity.stvn\_d}) \neq \text{SHA-256}(\text{AccountIdentity.identity.stvn\_d})$$
 
 ### 2.3 Binary Strategy `0x7` Resolution & Content Negotiation Invariant
 
@@ -133,6 +137,10 @@ Under STVN 2.0.0, redundant or tautological metadata facets (for example `#size 
 ## 3. Dual-Tier Storage Architecture
 
 The repository coordinates two persistence tiers: the immutable physical Content-Addressable Storage (CAS) tier and the relational metadata catalog tier.
+
+Live Link: [Dual-Tier Storage Architecture](https://mermaid.live/view#pako:eNqNlG9v0zAQxr-KdbwBKc1C038ECamkCapgo0s3ENSocuNrY-Hame2Mla7fHSVtR7UB4l3ucve7x09y3kKuOUIES6l_5AUzjlyNqKGKEEJyyawd4ZLkzJKlkDJ6lgzSbvLKs87o7xg9ayf9Udg-hK0fgrsiapd3r58Q-OIICNN2OnoAvOz2unHwH4BcClTuAEnTNEyCB0iS9uLgL5AjKG76ZxTGamXQ2kOCwrcoig7wVuvNPYVJtZDCFiTDmwqto3BPErUSCmcUpmJdSpzmBa5ZhqW2wmmz2b-m8O04bJ848F765LMRDsm0YIYjJ4m6RalLrMnxcDqjMCk2VuRM1iFJhUQyddrgQRyzf-S2fTJWFo0j10rcVEgyzLXhNXX0dkYhQ8mc0IpJMmKOLZhFEjPHpF7twXxxapCtFivDyoI8knMl0FA4VjVWDqe1hP15JswVMwqcOXaWM3u2LQ0uxd28vTvbLisp5wWzxbzX2fnW3ap5zmzz8ORop-DLihmm3N7yB7J_85D-J9rfOrvzt1kynH682J10PZmJiv_FgRPvDpb9wYfR20btp3hG4RaNFboWsa9-PsnG58PsC3mffCG2-V_miq3RI9cX48vrpF6pRv-L02_xiDwdzigcmq2uTI5zVnHhyPP0Y5aM3108pv8TFp_ANuuFlr_FftDWynopJpXB1jgjV5sSLWGKk1gr65hy9gkbFQcPVkZwiJyp0IM1mjWrQ9jWJRRcgWukEBEKBnl118q11LWLagcelEx91Xp97Da6WhUQLZm06EFVcuZwJNjKsN8lqDiaWFfKQdRtCBBt4Q6ifsfvhoNBt9Pvhe2wF4QebCDqh37Q7Q-CTtAJg16v3dl58LMZGfiDftcD5PUCn--vwOYm3P0C0vSnmg)
+
+TinyURL Link: [Dual-Tier Storage Architecture](https://tinyurl.com/244s55ep)
 
 ```mermaid
 flowchart TD
@@ -167,21 +175,22 @@ CAS addresses consist of 64-character lowercase hexadecimal SHA-256 digests. To 
 
 ```
 <CAS_ROOT>/
-├── 4a/
-│   └── 4a1f8b3c...e890.stvn_cas.stvn
+├── 9c/
+│   └── 9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b.stvn_cas.stvn
 ├── 7b/
-│   └── 7b09c2a1...4412.stvn_cas.stvn
+│   └── 7b09c2a1e4d5f60718293a4b5c6d7e8f90123456789abcdef0123456789a4412.stvn_cas.stvn
 └── .quarantine/
-    └── 9e28...11.stvn_cas.stvn.1791663751.CORRUPT_ENVELOPE.quarantine
+    └── 9e28a0b1c2d3e4f5061728394a5b6c7d8e9f00112233445566778899aabbcc11.stvn_cas.stvn.1791663751.CORRUPT_ENVELOPE.quarantine
 ```
 
 #### 3.1.2 CAS Envelope Document Format
 Physical CAS files do not store bare source code. Files store an authoritative STVN document called the CAS envelope. The envelope records Document Identity (`#domain "stvn_cas"`, `#kind #BODY`), the nominal `.stvn_d` schema filename, verification tag, and source code:
 
 ```stvn
-{:meta{#name "4a1f8b3c...e890"#domain "stvn_cas"#kind #BODY}:defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}:type :Tuple(:SchemaName :StvnDef):body ("customer_profile.stvn_d" """[SHA256-4a1f8b3c...e890]
-{:meta{#name "customer_profile"#domain "crm"#kind #DEFS}:defs{:CustomerId {#unsigned #size 64} :Int :CustomerName {#minSize 1 #maxSize 128} :String}}
-[SHA256-4a1f8b3c...e890]""")}
+// 9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b.stvn_cas.stvn
+{:meta{#name "9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b"#domain "stvn_cas"#kind #BODY}:defs{:SchemaName :String :StvnDef{#preserveIndent #T}:String}:type :Tuple(:SchemaName :StvnDef):body ("customer_profile.crm.stvn_d" """[SHA256-9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b]
+{:meta{#name "customer_profile" #domain "crm" #kind #DEFS}:defs{:CustomerId{#unsigned #size 64}:Int :CustomerName{#minSize 1 #maxSize 128}:String}}
+[SHA256-9c5d148fdaa68e5541f8953db7035c6893018fe023e93a171e7952941c2d305b]""")}
 ```
 
 Envelope documents conform to STVN 2.0.0 standards:
@@ -208,8 +217,9 @@ CREATE TABLE IF NOT EXISTS version_catalog (
     CONSTRAINT uq_version_catalog_cas_hash UNIQUE (cas_hash)
 );
 
-CREATE INDEX IF NOT EXISTS idx_version_catalog_shape ON version_catalog (shape_signature);
 CREATE INDEX IF NOT EXISTS idx_version_catalog_domain_name ON version_catalog (domain, schema_name);
+CREATE INDEX IF NOT EXISTS idx_version_catalog_cas_hash ON version_catalog (cas_hash);
+CREATE INDEX IF NOT EXISTS idx_version_catalog_shape ON version_catalog (shape_signature);
 ```
 
 #### 3.2.2 Mandate for `uq_version_catalog_cas_hash`
@@ -243,17 +253,17 @@ CREATE TABLE IF NOT EXISTS schema_symbol_catalog (
     schema_name           VARCHAR(255) NOT NULL,
     symbol_fqni           VARCHAR(512) NOT NULL,
     symbol_category       VARCHAR(16)  NOT NULL,
-    root_kind             VARCHAR(32)  NOT NULL,
+    root_kind             VARCHAR(64)  NOT NULL,
     is_unsigned           BOOLEAN      NOT NULL DEFAULT FALSE,
     is_exact_decimal      BOOLEAN      NOT NULL DEFAULT FALSE,
     numeric_capacity_text TEXT,
-    temporal_qualifier    VARCHAR(16),
+    temporal_qualifier    VARCHAR(32),
     iana_zone             VARCHAR(128),
     exact_numeric_text    TEXT,
     canonical_value_text  TEXT,
     CONSTRAINT pk_schema_symbol_catalog PRIMARY KEY (schema_name, symbol_fqni),
     CONSTRAINT fk_schema_symbol_catalog_schema FOREIGN KEY (schema_name)
-        REFERENCES version_catalog (schema_name) ON DELETE CASCADE
+        REFERENCES version_catalog (schema_name) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);
@@ -264,6 +274,10 @@ CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catal
 ## 4. Ingress State Machine & Conflict Calculus
 
 When a client submits a schema to `POST /api/v1/schemas/{name}`, the repository executes the Ingress State Machine.
+
+Live Link: [Ingress State Machine & Conflict Calculus](https://mermaid.live/view#pako:eNqNldtu4zYQhl9lQN84gGLL8lEstouNLLVBkQPsbYs2KgpGHNtEJNIgKceu1-9eUD4mawd7JXFI_jP_R460JpniSCiZ5Oo1mzFt4esw1akEAMhyZswQJ2Csm5iIPKe1uJV0k9gzVqsXpDU_GAyGrd3w-lVwO6PBfPnTdxrZDLOXnUaSJGHUOWgkN5EfDH9Ag2VWKLkvZJB04_Ag0h4M4nb0AyKotdKHQuKb-Ghm2A6SIDmvsdcZOxZPKXl8GH-FJpuL5qLVNNkMC2aaa8kK3KTkH0rpFtr19c_wC7PYWqfEPaFFIRE5uoUQLy1K4yzVG8Yu5L8clIbt6zO_SsmGUlqB22evpJzot5Q8ajUTz8IiPwql5BvEWlfLnlIyQltqCZ0ggN_lXKsMjWHPOUI9UsVc5DgUbCqVsSKD2Pe70ITYb7e2j87V1kgF7FwBf7BccJfRBYO9wYDCY6nx-nYEtxylFXYFdVqgZR7UnG0PalwVTEgPai9CcqgN42TsAeU4MfAg89V756fJg13yO2EKZrOZI7Yzo511pU8YBB8yqOpn7kpV-y7ZDd7bfdRYlXbPClynZCIkv1mNqyvgQnVn8urzBQ-nm3fCiSplJRy5iV-Zmd05Z-uU4FIYK-S0kTHj4vDpE5jyuRDWIneBz2fuyFuVXY6_0LgMI7S3HIu5sijtEU7g-_DwG9SPc5HKc-Fu1I7KtvU-THGvduTvSltRPYHvhxApOclFZqG-RbUfv8f-Aah7ZeEAaz_vyjicQrTlVN_xujrH53Tj-xOItf6SC2YulV5NXqr8gvibqv_UwmL0ZfyUkoyZsVWaTbHx6qL7oj1AucBczfE79vsse5Xq8zJmCxzePKVESI7LEc6VEVbpVcOwBdZd43Hmms-oUmfogWuziFmWq-nZw93qVdIjtJFGZpGf3pUW7IJQH5eZ66c3OsQjUy04oVaX6JECdcHckKydfkrsDAtMCYWUaOTl8jpTuevaVG6IR-ZM_q1Usd-tVTmdETphuUGPlHPObPXR0uy4BCVHHalSWkK7lQKha7IktNMbNPxev-u3WoOeH3Z7HlkR2uk2wrDfbvs9v9Prt_u9jUf-q1L6jUG_E4Zh2A-7LT_0_b5HkDuYd9u_ZPWz3PwPEM9hcA)
+
+TinyURL Link: [Ingress State Machine & Conflict Calculus](https://tinyurl.com/3xnayxbm)
 
 ```mermaid
 flowchart TD
@@ -333,7 +347,7 @@ Ingress handlers enforce CPU-bias-free STVN 2.0.0 perimeter bounds prior to comp
 Schema filenames must strictly end with `.stvn_d` (for text) or `.stvn_bd` (for binary). The repository enforces fail-closed perimeter rejection on all other extensions:
 - `.stvn_di` $\rightarrow$ Rejected (`E005` / `ERR_INCLUDES_PROHIBITED_IN_FLAT_DOCUMENT`).
 - Unrecognized or purged extensions $\rightarrow$ Rejected (`E034` / `ERR_LEGACY_FILE_EXTENSION_PURGED`).
-- Instance payloads (`.stvn`, `.stvn_b`, `.stvn_i`) $\rightarrow$ Rejected (`E031` / `ERR_MALFORMED_SCHEMA_IN_ENVELOPE`).
+- Instance payloads (`.stvn`, `.stvn_b`, `.stvn_i`) $\rightarrow$ Rejected (`E031` / `ERR_DOCUMENT_KIND_MISMATCH`).
 - Bare dotfiles or `>= 3` stem segments $\rightarrow$ Rejected (`E032` / `ERR_INVALID_FILENAME_STEM`).
 
 ### 5.3 Gate 2: Pure-IR Document Identity & Bijectivity Enforcement

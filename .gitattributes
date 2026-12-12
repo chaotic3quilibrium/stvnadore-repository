@@ -1,0 +1,21 @@
+# Default all text files (.java, .xml, .sql, .gitattributes, etc.) to Unix LF on all OSes
+*             text=auto eol=lf
+
+# Explicit STVN, Markdown, and config text rules
+*.stvn        text eol=lf
+*.stvn_i      text eol=lf
+*.stvn_d      text eol=lf
+*.stvn_di     text eol=lf
+*.tsv         text eol=lf
+*.md          text eol=lf
+.editorconfig text eol=lf
+
+# Keep Windows cmd.exe batch wrappers native CRLF
+*.bat         text eol=crlf
+*.cmd         text eol=crlf
+
+# Protect binary STVN snapshots and archives from newline translation
+*.stvn_b      binary
+*.stvn_bd     binary
+*.jar         binary
+*.zip         binary

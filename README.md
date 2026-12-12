@@ -50,7 +50,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
   * [License](#license)
     * [GNU AFFERO GENERAL PUBLIC LICENSE](#gnu-affero-general-public-license)
     * [REALLY HATE the GNU AFFERO GENERAL PUBLIC LICENSE, a.k.a. AGPLv3?](#really-hate-the-gnu-affero-general-public-license-aka-agplv3)
-    * [FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-core-to-an-apache-20-license)
+    * [FYI, I'd prefer to move stvnadore-repository to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-repository-to-an-apache-20-license)
     * [I'm not looking to win the lottery, I just don't want to work for free](#im-not-looking-to-win-the-lottery-i-just-dont-want-to-work-for-free)
 * [Version History](#version-history)
   * [v2.0.0](#v200)
@@ -68,6 +68,10 @@ The STVN Schema Repository separates immutable content-addressable storage from 
 4. **Virtual Thread Execution**: Every incoming HTTP request executes on an unpinned Java 21 Virtual Thread.
 5. **Zero-Trust Binary Ingress & On-Demand Binary Retrieval**: The edge layer verifies 4-byte `"STVN"` magic headers, hardware-accelerated CRC-32C trailers, Byte 4 Strategy `0x8` (`SelfDescribingSchema`) framing, Byte 5 `MetaControlByte` `#DEFS` (`0b01`) identity, and header-versus-payload canonical equivalence, while serving Strategy `0x8` `.stvn_bd` binary frames on demand via `Accept: application/stvn-bin`.
 6. **Self-Healing Relational Projection Sweeper**: A background virtual thread scans 2/64 `.stvn_cas.stvn` envelopes, compiles outer envelopes under `StvnParserConfig.SYSTEM_DEFAULT` and inner schemas under `StvnParserConfig.DEFAULT`, verifies canonical SHA-256 digests, restores missing relational rows, and isolates corrupt files in `.quarantine/`.
+
+Live Link: [POST /api/v1/schemas/{name}](https://mermaid.live/view#pako:eNqVVm1z4jYQ_is76hduwotxeEn40E4wZJJpSDhMr9PDNxnFXox6suSTZBKay3_vSLYJaS5pywfQSqvneXZXK_FIYpkgGZE1l_fxhioDy0mkIgEAEHCGwqwiUg5AKricTGHOi5SJiHyBVuvn7xGZ34RL6NCcdbbdjo43mFHdeRQ0w6eIfIcLKhKOahWR0K3NizvO9KaahsYnpkxBOSw3CmmiP0TkSy2g9il5LoXOMTYQSGFQmNZyl6MlWMjCoHqMyJzuuKQJzDBhFOzyLxF5qsFKtwqL5jlnMTVMio42WwGNtv25TT5YxCU-mEBmOeNoZZutqCzVjssBNOzsnCqNKpBizdL2ZHp-9tvV8lD_u5StO7anvSt5x0xM0BakYh0zQdWunFJtmaOARrAIWsd-AEcQGkUNpjvwHk7gCMY7g9CHnybT8_BQxB600hFIpYrcwLmiGdqaXkvRshA1nssp_omxcS6riJTWCC6Wyzn0PM_u6vk-ND6jkjBh-ivMUWmmDYoY3yP_RDlLXip3JFX0_5Z0G-O4WK9RwRHcFIYzgQlMvxVsS7nlhmCD8ddDBQe1rDScxXGRFZwau1UpqfRzxBNG01cB20grCLsupDYshiumDUw9r9uaej3vH0H_P8a3tZb5mhcKW5cLsEmZyLjIUBiLcM6pMSiqdJXtVc2haq_LETTCi7OW3x9AQIUULKYc5gpZRlN8V_V_4q53V2Z9xmwV4FpmTFAOY2YDZVtm3Nlyi48RCaihXKZWTGynDpu1BCjBQntOr-0XFQk464LqjYW6TDDLpSlvKVcs3_Pg5ldoPK8EknOmmRSHwR7iO-hZYVxr2qN9xhnVsN_nNEux5iw2r5vhdL_2FjzeQ1kap9-atfyqaVYR-V0xgzAVW-QyRzASgrMQGn5n0BtBrnDNHm79zobqze2gV94ZMdVucBhWBVhfzEpaqTBDQxNqSv59PXfZneTuIE7Gq4jMpTapwvDjlU3BhQ-NrQWTlsjVqQnl3X6rZaFivKVFwszzpIOrfQ81TcZWDtizxdHgc6G6ECi0PVE51xt0cZcqmm9gTOOvqZKFSGAVkQPr5ZNxwGU_4T1i7t6bBXJXU8qrTDApqtXn1yuMqQCbZ3iZVlf1s3AVkXPGMdxpg1lAdWikoin-mLNuHFRsvYPwj3A5nd1W74JLfj22RYDLxQ_66DXaArWRCmHGtGYihbptXDO4rMNC3leFfBtmf-3bBrcVpnpjMTNqYncYPxZUUWGYsCVqf9tbnYNYUSSkSVLFEjIyqsAmyVBl1Jrk0bpExGzQXucjiIjCpHhoxZJLFZFIPJEmyan4LGVW71aySDdktKZcY5MUeUKNu2IVfXZBkdg3thCGjPoOgYweyQMZdYd--9g77nvD3sDrn_r-sEl2ZDQ4bg-8Y__0ZNj3-t1u92Tw1CR_OdJu--Sk3-2ddPvD04E_HHabBBNmpJqVf4Lcf6GnvwES2ASn)
+
+TinyURL Link: [POST /api/v1/schemas/{name}](https://tinyurl.com/yaywu6af)
 
 ```mermaid
 flowchart TD
@@ -136,6 +140,7 @@ curl -X POST http://localhost:8080/api/v1/schemas/user_profile.crm.stvn_d \
 Where `user_profile.crm.stvn_d` contains:
 
 ```stvn
+// user_profile.crm.stvn_d
 {
   :meta {
     #name "user_profile"
@@ -389,7 +394,7 @@ export DB_AUTO_INIT="true"
 
 ## License
 
-### [GNU AFFERO GENERAL PUBLIC LICENSE](https://github.com/chaotic3quilibrium/stvnadore-core/blob/main/LICENSE.md)
+### [GNU AFFERO GENERAL PUBLIC LICENSE](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/LICENSE.md)
 
 The stvnadore-repository files are free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
 
@@ -404,13 +409,13 @@ You should have received a copy of the [GNU Affero General Public License](https
 - It was chosen entirely because of Amazon's/AWS's (and many other wealthy corporations) historic abuses and exploitation of FOSS (Free Open Source Software)
 - No Worries, I'd Love to Work with You
 
-If the AGPLv3 doesn't work for you, I would LOVE to work with you to generate a **custom/different/commercial/non-profit/government license** for stvnadore-core.
+If the AGPLv3 doesn't work for you, I would LOVE to work with you to generate a **custom/different/commercial/non-profit/government license** for stvnadore-repository.
 
 Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license you would prefer. I am happy to discuss this with you.
 
 ---
 
-### FYI, I'd prefer to move stvnadore-core to an Apache 2.0 license
+### FYI, I'd prefer to move stvnadore-repository to an Apache 2.0 license
 
 ---
 
