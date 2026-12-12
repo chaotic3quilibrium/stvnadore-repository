@@ -16,6 +16,10 @@
 
 The STVN Schema Repository (`stvnadore-repository`) provides authoritative Content-Addressable Storage (CAS) and relational indexing services for the Strongly Typed Value Notation (STVN) ecosystem. The repository acts as the single source of truth for compiled schemas, nominal type declarations, Document Identity (`:meta`), lossless pure-IR symbol projection, and binary wire framing contracts.
 
+Live Link: [The Ecosystem Role of the Schema Repository](https://mermaid.live/view#pako:eNp1k9Fum0AQRX9lNE-OBA6xMbZ5iOQ6xLGUxNRLLbXZKprCBJBg110gDU3y7xW4VlKpedzZmXPv3dU8Y6wTRh8fCv0rzsjUEF1IIxUAwDWpVOw5vpMoot3t_fXidvVlsQruRRgsh2UCA9Gqmp4sWBkqSzIWhI1hWG8tWOqE4-pE4newh_b5i8SVfmSjKojaPUOUsTatxBfY8l6_F9kG4Uaso83265vMciFA1NpQyhYsqaZCpxasVWq4qmBFNfdKR9-7TfiXZu82oX2zuF1fBiLaHFiktMpjKmBHRcMQ_GzyRypYxfw_t2v1SCYnVVfvzXZKR7VjDWz7HAKV5oo79bzcFyzijEvqOqq81qY9XL-z-s_wciHuJIZZW_X-utSXecF9dIbB6NRzQWRkklylJx9CDs9zJ3HLBdW5Vh3qUIRBqKs6NSw-X8MpXI0-pARJ2qfo_YfNjyKvsitSScEGBttARPBJNyoh03YItDA1eYJ-bRq2sGRTUnfE5w4tsc64ZIk-SDScNE92rAttJEr1ihbuSX3TujxOG92kGfoPVFRsYbNPqOaLnFJDby2sEjZL3aga_UlPQP8Zn9CfusPJeDabuFNvPBp7ztjCFv3peOhMpjPHddyx43kj99XC372kM5xN3fl8Pp-eOWezmedZyEn3VTeHtei34_UPebkCWw)
+
+TinyURL Link: [The Ecosystem Role of the Schema Repository](https://tinyurl.com/3jcbzemy)
+
 ```mermaid
 flowchart TD
     LangSpec["STVN_LANGUAGE_SPEC.md (Syntax, Grammar, Pure IR, Codecs)"] -.->|"Governs Type Theory"| RepoSpec["STVN_REPOSITORY_SPEC.md (CAS Storage, Catalog, Ingress Gates)"]
@@ -133,6 +137,10 @@ Under STVN 2.0.0, redundant or tautological metadata facets (for example `#size 
 ## 3. Dual-Tier Storage Architecture
 
 The repository coordinates two persistence tiers: the immutable physical Content-Addressable Storage (CAS) tier and the relational metadata catalog tier.
+
+Live Link: [Dual-Tier Storage Architecture](https://mermaid.live/view#pako:eNqNlG9v0zAQxr-KdbwBKc1C038ECamkCapgo0s3ENSocuNrY-Hame2Mla7fHSVtR7UB4l3ucve7x09y3kKuOUIES6l_5AUzjlyNqKGKEEJyyawd4ZLkzJKlkDJ6lgzSbvLKs87o7xg9ayf9Udg-hK0fgrsiapd3r58Q-OIICNN2OnoAvOz2unHwH4BcClTuAEnTNEyCB0iS9uLgL5AjKG76ZxTGamXQ2kOCwrcoig7wVuvNPYVJtZDCFiTDmwqto3BPErUSCmcUpmJdSpzmBa5ZhqW2wmmz2b-m8O04bJ848F765LMRDsm0YIYjJ4m6RalLrMnxcDqjMCk2VuRM1iFJhUQyddrgQRyzf-S2fTJWFo0j10rcVEgyzLXhNXX0dkYhQ8mc0IpJMmKOLZhFEjPHpF7twXxxapCtFivDyoI8knMl0FA4VjVWDqe1hP15JswVMwqcOXaWM3u2LQ0uxd28vTvbLisp5wWzxbzX2fnW3ap5zmzz8ORop-DLihmm3N7yB7J_85D-J9rfOrvzt1kynH682J10PZmJiv_FgRPvDpb9wYfR20btp3hG4RaNFboWsa9-PsnG58PsC3mffCG2-V_miq3RI9cX48vrpF6pRv-L02_xiDwdzigcmq2uTI5zVnHhyPP0Y5aM3108pv8TFp_ANuuFlr_FftDWynopJpXB1jgjV5sSLWGKk1gr65hy9gkbFQcPVkZwiJyp0IM1mjWrQ9jWJRRcgWukEBEKBnl118q11LWLagcelEx91Xp97Da6WhUQLZm06EFVcuZwJNjKsN8lqDiaWFfKQdRtCBBt4Q6ifsfvhoNBt9Pvhe2wF4QebCDqh37Q7Q-CTtAJg16v3dl58LMZGfiDftcD5PUCn--vwOYm3P0C0vSnmg)
+
+TinyURL Link: [Dual-Tier Storage Architecture](https://tinyurl.com/244s55ep)
 
 ```mermaid
 flowchart TD
@@ -266,6 +274,10 @@ CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catal
 ## 4. Ingress State Machine & Conflict Calculus
 
 When a client submits a schema to `POST /api/v1/schemas/{name}`, the repository executes the Ingress State Machine.
+
+Live Link: [Ingress State Machine & Conflict Calculus](https://mermaid.live/view#pako:eNqNldtu4zYQhl9lQN84gGLL8lEstouNLLVBkQPsbYs2KgpGHNtEJNIgKceu1-9eUD4mawd7JXFI_jP_R460JpniSCiZ5Oo1mzFt4esw1akEAMhyZswQJ2Csm5iIPKe1uJV0k9gzVqsXpDU_GAyGrd3w-lVwO6PBfPnTdxrZDLOXnUaSJGHUOWgkN5EfDH9Ag2VWKLkvZJB04_Ag0h4M4nb0AyKotdKHQuKb-Ghm2A6SIDmvsdcZOxZPKXl8GH-FJpuL5qLVNNkMC2aaa8kK3KTkH0rpFtr19c_wC7PYWqfEPaFFIRE5uoUQLy1K4yzVG8Yu5L8clIbt6zO_SsmGUlqB22evpJzot5Q8ajUTz8IiPwql5BvEWlfLnlIyQltqCZ0ggN_lXKsMjWHPOUI9UsVc5DgUbCqVsSKD2Pe70ITYb7e2j87V1kgF7FwBf7BccJfRBYO9wYDCY6nx-nYEtxylFXYFdVqgZR7UnG0PalwVTEgPai9CcqgN42TsAeU4MfAg89V756fJg13yO2EKZrOZI7Yzo511pU8YBB8yqOpn7kpV-y7ZDd7bfdRYlXbPClynZCIkv1mNqyvgQnVn8urzBQ-nm3fCiSplJRy5iV-Zmd05Z-uU4FIYK-S0kTHj4vDpE5jyuRDWIneBz2fuyFuVXY6_0LgMI7S3HIu5sijtEU7g-_DwG9SPc5HKc-Fu1I7KtvU-THGvduTvSltRPYHvhxApOclFZqG-RbUfv8f-Aah7ZeEAaz_vyjicQrTlVN_xujrH53Tj-xOItf6SC2YulV5NXqr8gvibqv_UwmL0ZfyUkoyZsVWaTbHx6qL7oj1AucBczfE79vsse5Xq8zJmCxzePKVESI7LEc6VEVbpVcOwBdZd43Hmms-oUmfogWuziFmWq-nZw93qVdIjtJFGZpGf3pUW7IJQH5eZ66c3OsQjUy04oVaX6JECdcHckKydfkrsDAtMCYWUaOTl8jpTuevaVG6IR-ZM_q1Usd-tVTmdETphuUGPlHPObPXR0uy4BCVHHalSWkK7lQKha7IktNMbNPxev-u3WoOeH3Z7HlkR2uk2wrDfbvs9v9Prt_u9jUf-q1L6jUG_E4Zh2A-7LT_0_b5HkDuYd9u_ZPWz3PwPEM9hcA)
+
+TinyURL Link: [Ingress State Machine & Conflict Calculus](https://tinyurl.com/3xnayxbm)
 
 ```mermaid
 flowchart TD
