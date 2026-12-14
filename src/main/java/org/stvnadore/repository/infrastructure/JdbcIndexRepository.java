@@ -6,6 +6,7 @@ import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.core.ir.StvnSchema;
 import org.stvnadore.core.ir.StvnValue;
+import org.stvnadore.core.ir.StvnValue.Ieee754SpecialKind;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 import org.stvnadore.repository.ports.IndexRepositoryPort;
@@ -120,6 +121,9 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
                 }
 
                 conn.commit();
+            } catch (RuntimeException | Error e) {
+                conn.rollback();
+                throw e;
             } catch (SQLException e) {
                 conn.rollback();
                 if (e.getSQLState() != null && e.getSQLState().startsWith("23")) {
@@ -210,14 +214,14 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
     private static @Nullable String resolveExactNumericText(StvnValue value) {
         return switch (value) {
             case StvnValue.StvnInt intValue -> intValue.value().toString(10);
-            case StvnValue.StvnFloat floatValue -> switch (floatValue.specialKind()) {
-                case NAN -> StvnVocabulary.LITERAL_NAN;
-                case POSITIVE_INFINITY -> StvnVocabulary.LITERAL_POS_INFINITY;
-                case NEGATIVE_INFINITY -> StvnVocabulary.LITERAL_NEG_INFINITY;
-                case FINITE -> floatValue.negativeZero()
-                    ? StvnVocabulary.LITERAL_NEG_ZERO
-                    : floatValue.decimalValue().toPlainString();
-            };
+            case StvnValue.StvnFloat floatValue -> {
+                if (floatValue.specialKind() != Ieee754SpecialKind.FINITE || floatValue.negativeZero()) {
+                    throw new IllegalStateException(
+                        "Prohibited non-finite or signed negative-zero float state in Canonical IR"
+                    );
+                }
+                yield floatValue.decimalValue().toPlainString();
+            }
             case StvnValue.StvnTimeEpoch epochValue -> epochValue.epochTicks().toString(10);
             default -> null;
         };

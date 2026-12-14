@@ -1,6 +1,6 @@
 # STVN Schema Repository Server (`stvnadore-repository`)
 
-[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-2.0.0-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
+[![STVN Schema Repository Server](https://img.shields.io/badge/STVN-2.0.1-blue.svg)](https://github.com/chaotic3quilibrium/stvnadore-repository/blob/main/docs/architecture/01_STVN_SCHEMA_REPOSITORY_OVERVIEW.md)
 [![Java 21 LTS](https://img.shields.io/badge/Java-21%20LTS-blue.svg)](https://openjdk.org/projects/jdk/21/)
 [![Javalin Framework](https://img.shields.io/badge/Javalin-6.3.0-purple.svg)](https://javalin.io/)
 [![Storage Topology](https://img.shields.io/badge/Storage-2%2F64%20CAS%20Sharding-orange.svg)]()
@@ -10,7 +10,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
 
 ---
 
-- Version: 2.0.0 - 2026.12.06
+- Version: 2.0.1 - 2026.12.13
 
 ---
 
@@ -53,6 +53,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
     * [FYI, I'd prefer to move stvnadore-repository to an Apache 2.0 license](#fyi-id-prefer-to-move-stvnadore-repository-to-an-apache-20-license)
     * [I'm not looking to win the lottery, I just don't want to work for free](#im-not-looking-to-win-the-lottery-i-just-dont-want-to-work-for-free)
 * [Version History](#version-history)
+  * [v2.0.1](#v201)
   * [v2.0.0](#v200)
 <!-- TOC -->
 
@@ -322,9 +323,10 @@ Each `.stvn_cas.stvn` file is a valid STVN 2.0.0 document declaring reserved sys
 
 During publication and sweeper recovery, `JdbcIndexRepository` projects every non-prelude nominal type (`TYPE`) and typed constant (`CONSTANT`) from `StvnDefsCatalog` into `schema_symbol_catalog` inside the same database transaction:
 * Arbitrary bit-width integers (such as `{ #size 256 } :Int` and `{ #unsigned #size 64 } :Int` values exceeding signed 64-bit SQL `BIGINT`) persist as exact decimal text (`BigInteger.toString()`).
-* Arbitrary-precision exact decimals (`{ #exact #maxSize 80 } :Float`) persist via `BigDecimal.toPlainString()` without IEEE-754 rounding.
+* Arbitrary-precision exact decimals (`{ #exact #maxSize 80 } :Float`) persist via `BigDecimal.toPlainString()` without IEEE-754 rounding, preserving exact fractional zero scale (`0.0` vs. `0.00`).
 * 128-bit nanosecond `:TimeEpoch` constants (`{ #ns } :TimeEpoch`) persist exact tick counts (`BigInteger.toString()`) and scale qualifier `#ns`.
 * Tripartite `:DateTime` constants (`#offset`, `#zoned`, `#audited`) preserve exact temporal mode qualifiers and IANA zone identifiers (such as `America/New_York`).
+* **Universal Unsigned Zero & Finite Numeric Domain Enforcement (`E009`)**: Zero-Trust ingress rejects signed negative zero (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`) and continuous IEEE-754 subnormal zero-ties (`|v| <= 2^-150` on `{ #size 32 } :Float` and `|v| <= 2^-1075` on 64-bit `:Float`) with HTTP `422` (`E009` / `ERR_INVALID_NUMERIC_LITERAL`) and zero `.stvn_cas.stvn` or catalog writes, while `JdbcIndexRepository` enforces a fail-closed `IllegalStateException` guard against prohibited non-finite (`NaN`, `+Infinity`, `-Infinity`) or negative-zero `StvnValue.StvnFloat` states.
 
 ### Enum Subset CAS Hashing Invariants & Non-Collision Guarantees
 
@@ -424,6 +426,13 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 ---
 
 # Version History
+
+## v2.0.1
+
+- 2026.12.13
+- Aligned with `stvnadore-core:2.0.1` to enforce the Universal Unsigned Zero & Finite Numeric Domain Invariant across Zero-Trust `.stvn_d` and Strategy `0x8` `.stvn_bd` schema ingress (`E009` / `ERR_INVALID_NUMERIC_LITERAL`) while preserving 100% SHA-256 CAS digest compatibility on existing valid schemas.
+- Eliminated unreachable non-finite (`NaN`, `+Infinity`, `-Infinity`) and signed negative-zero (`-0.0`) branches in `JdbcIndexRepository` in favor of a fail-closed `IllegalStateException` defense-in-depth guard with explicit JDBC transaction rollback.
+- Certified lossless `schema_symbol_catalog` projection across unsigned zero radices (`0`, `0x0`, `0b0`, `0o0`), scale-preserved `{ #exact } :Float` decimals (`0.0` vs. `0.00`, `-1.0e-400`), and smallest representable IEEE-754 subnormals (`±1.401298464324817e-45` on `{ #size 32 } :Float` and `±4.9406564584124654e-324` on 64-bit `:Float`).
 
 ## v2.0.0
 
