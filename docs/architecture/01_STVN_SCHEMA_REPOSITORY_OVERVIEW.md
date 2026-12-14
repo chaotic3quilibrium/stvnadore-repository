@@ -2,7 +2,7 @@
 
 - **Document ID**: STVN-SPEC-REPO-01
 - **Status**: Canonical Architecture Specification
-- **Version**: 2.0.0
+- **Version**: 2.0.1
 - **Compliance**: Mandatory for all STVN ecosystem server implementations.
 
 ---
@@ -115,6 +115,7 @@ The engine compiles textual schemas via `StvnCompiler.compile(sourceText, schema
 * Multi-error accumulation reports all independent syntax and semantic diagnostics (`E001`–`E040`) in a single response with exact 1-based line, 0-based column, and half-open `[startOffset, endOffset)` coordinates.
 * Raw horizontal tab characters (`\t`, `U+0009`) outside fenced string literals fail compilation with `E001` (`ERR_TAB_CHARACTER_FORBIDDEN`).
 * Reserved `stvn_*` system domains fail closed under `StvnParserConfig.DEFAULT` with `E038` (`ERR_RESERVED_DOMAIN_PROHIBITED`).
+* Signed negative-zero literals (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`, `-0.00`, `-0.0e0`) and continuous IEEE-754 `roundTiesToEven` subnormal zero-ties (`0 < |v| <= 2^-150` on `{ #size 32 } :Float`; `0 < |v| <= 2^-1075` on 64-bit `:Float`) across metadata facets and `#CONST` declarations fail closed with `E009` (`ERR_INVALID_NUMERIC_LITERAL`) prior to CAS or relational persistence.
 
 ### Gate 2: Pure-IR Structure and Identity Invariants
 Following compilation into `org.stvnadore.core.ir.StvnDocument`, the engine verifies Document Identity and structural invariants:

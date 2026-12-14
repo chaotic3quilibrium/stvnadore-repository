@@ -2,7 +2,7 @@
 
 - **Document ID**: STVN-SPEC-REPO-01B
 - **Status**: Canonical Architecture Specification
-- **Version**: 2.0.0
+- **Version**: 2.0.1
 - **Compliance**: Mandatory for all STVN ecosystem server and repository implementations.
 - **Governing Standard**: Simplified Technical English (STE-01 through STE-07)
 
@@ -41,7 +41,7 @@
 
 ## 1. Architectural Purpose & Scope
 
-This document specifies the ingress boundary security invariants, wire governance, and Content-Addressable Storage (CAS) non-collision guarantees for `stvnadore-repository` baseline `2.0.0`.
+This document specifies the ingress boundary security invariants, wire governance, and Content-Addressable Storage (CAS) non-collision guarantees for `stvnadore-repository` baseline `2.0.1`.
 
 The server enforces four core perimeter invariants:
 1. **Perimeter Payload Capacity Bound:** Enforces strict `SchemaPublishHandler` and `SimpleSchemaRepositoryEngine` perimeter limits — `16,777,216` Unicode code points (`16 MiB` single-byte ingress payload limit, `StvnVocabulary.DEFAULT_MAX_SIZE`) on schema source text and `67,108,864` bytes (`64 MiB`, `StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES`) on UTF-8 and binary wire frames — before parsing.
@@ -71,6 +71,7 @@ Every schema submitted to `/api/v1/schemas/{name}` must carry an authorized herm
 The engine compiles incoming source text into pure-IR `StvnDocument` records before executing Gate 2 structural checks:
 * The engine calls `StvnCompiler.compile(sourceText, schemaName, StvnParserConfig.DEFAULT)` for textual schemas and `StvnCompiler.compile(binaryPayload, schemaName, StvnParserConfig.DEFAULT)` for binary frames (while `StvnCasPackager.unpackSourceText` compiles outer `"stvn_cas"` envelopes under `StvnParserConfig.SYSTEM_DEFAULT`).
 * Raw horizontal tab characters (`\t`, `U+0009`) outside tagged fenced string bodies fail compilation and produce diagnostic `E001` (`ERR_TAB_CHARACTER_FORBIDDEN`).
+* Prohibited signed negative-zero literals (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`, `-0.00`, `-0.0e0`) across `:Int`, `:TimeEpoch`, and `:Float` (`{ #size 32 } :Float`, 64-bit `:Float`, and `{ #exact } :Float`), together with continuous IEEE-754 `roundTiesToEven` subnormal zero-ties (`0 < |v| <= 2^-150` on `{ #size 32 } :Float` and `0 < |v| <= 2^-1075` on 64-bit `:Float`), fail closed with `E009` (`ERR_INVALID_NUMERIC_LITERAL`) and zero `.stvn_cas.stvn` or relational writes.
 * Non-blocking compiler warnings (such as `W003` / `WARN_REDUNDANT_METADATA_FACET`) do not halt compilation. `compileResult.hasErrors()` evaluates strictly to `false` on warnings. Valid schemas carrying `W003` diagnostics pass validation cleanly and emit `X-STVN-Warnings-Count`.
 * This ordering prevents partial recovery from masking tab and syntax diagnostics.
 

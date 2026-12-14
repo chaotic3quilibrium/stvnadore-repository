@@ -5,10 +5,15 @@ import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.stvnadore.core.StvnCompilationResult;
 import org.stvnadore.core.StvnCompiler;
 import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.core.ir.StvnDocument;
+import org.stvnadore.core.ir.StvnSchema;
+import org.stvnadore.core.ir.StvnValue;
+import org.stvnadore.core.ir.StvnValue.Ieee754SpecialKind;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 
@@ -17,6 +22,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -55,20 +62,20 @@ public class JdbcIndexRepositoryTest {
     @Test
     public void testSaveAndFindSuccessWithPureIrDefsProjection() throws SQLException {
         String schemaName = "user_account.identity.stvn_d";
-        String sourceText = """
-            {
-              :meta {
-                #name "user_account"
-                #domain "identity"
-                #kind #DEFS
-              }
-              :defs {
-                :AccountId { #unsigned #size 64 } :Int
-                :DisplayName { #minSize 1 #maxSize 128 } :String
-                #DEFAULT_QUOTA :AccountId 1000
-              }
-            }
-            """;
+        String sourceText = String.join("\n",
+            "{",
+            "  :meta {",
+            "    #name \"user_account\"",
+            "    #domain \"identity\"",
+            "    #kind #DEFS",
+            "  }",
+            "  :defs {",
+            "    :AccountId { #unsigned #size 64 } :Int",
+            "    :DisplayName { #minSize 1 #maxSize 128 } :String",
+            "    #DEFAULT_QUOTA :AccountId 1000",
+            "  }",
+            "}"
+        ) + "\n";
         StvnCompilationResult<StvnDocument> compiled = StvnCompiler.compile(
             sourceText,
             schemaName,
@@ -203,5 +210,142 @@ public class JdbcIndexRepositoryTest {
         Optional<SchemaMetadata> byHash = repository.findByCasHash(casHash);
         assertTrue(byHash.isPresent());
         assertEquals(domain, byHash.get().domain());
+    }
+
+    @Test
+    public void testFailClosedGuardRejectsForgedNonFiniteAndNegativeZeroStvnFloatAndRollsBack() throws SQLException {
+        String baseSource = "{:meta{#name \"float_guard\"#domain \"test\"#kind #DEFS}:defs{:F64 :Float}}";
+        StvnDocument doc = StvnCompiler.compile(baseSource, "float_guard.test.stvn_d", StvnParserConfig.DEFAULT)
+            .document()
+            .orElseThrow();
+        StvnSchema floatSchema = doc.defs().findType(":F64").orElseThrow();
+
+        record InvalidFloatCase(Ieee754SpecialKind kind, boolean negativeZero, String hashChar) {}
+        List<InvalidFloatCase> invalidCases = List.of(
+            new InvalidFloatCase(Ieee754SpecialKind.NAN, false, "a"),
+            new InvalidFloatCase(Ieee754SpecialKind.POSITIVE_INFINITY, false, "b"),
+            new InvalidFloatCase(Ieee754SpecialKind.NEGATIVE_INFINITY, false, "c"),
+            new InvalidFloatCase(Ieee754SpecialKind.FINITE, true, "d")
+        );
+
+        for (InvalidFloatCase invalidCase : invalidCases) {
+            StvnValue.StvnFloat forgedFloat = Mockito.mock(StvnValue.StvnFloat.class);
+            Mockito.when(forgedFloat.specialKind()).thenReturn(invalidCase.kind());
+            Mockito.when(forgedFloat.negativeZero()).thenReturn(invalidCase.negativeZero());
+            Mockito.when(forgedFloat.schema()).thenReturn(floatSchema);
+
+            StvnDefsCatalog forgedCatalog = new StvnDefsCatalog(
+                Map.of(":F64", floatSchema),
+                Map.of("#FORGED", new StvnDefsCatalog.StvnConstant("#FORGED", floatSchema, forgedFloat))
+            );
+            String casHash = invalidCase.hashChar().repeat(64);
+            SchemaMetadata metadata = new SchemaMetadata(
+                "float_guard_" + invalidCase.hashChar() + ".test.stvn_d",
+                baseSource,
+                casHash,
+                "test"
+            );
+
+            assertThrows(
+                IllegalStateException.class,
+                () -> repository.save(metadata, baseSource, forgedCatalog)
+            );
+            assertFalse(repository.existsByHash(casHash));
+        }
+
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement()) {
+            for (String table : List.of("version_catalog", "schema_source_audit", "schema_symbol_catalog")) {
+                try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + table)) {
+                    assertTrue(rs.next());
+                    assertEquals(0, rs.getInt(1), "Rolled-back IllegalStateException must commit 0 rows to " + table);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testUnsignedZeroScalePreservationAndSubnormalBoundaryProjection() throws SQLException {
+        String schemaName = "numeric_zeros.finance.stvn_d";
+        String sourceText = String.join("\n",
+            "{",
+            "  :meta {",
+            "    #name \"numeric_zeros\"",
+            "    #domain \"finance\"",
+            "    #kind #DEFS",
+            "  }",
+            "  :defs {",
+            "    :F32 { #size 32 } :Float",
+            "    :ExactMoney { #exact #maxSize 18 #minIncl 0.00 } :Float",
+            "    :ExactTiny { #exact } :Float",
+            "    :EpochMs { #ms #minIncl 0 } :TimeEpoch",
+            "    #ZERO_HEX :Int 0x0",
+            "    #ZERO_EPOCH :EpochMs 0b0",
+            "    #ZERO_EXACT_1 :ExactMoney 0.0",
+            "    #ZERO_EXACT_2 :ExactMoney 0.00",
+            "    #MIN_SUB_32 :F32 -1.401298464324817e-45",
+            "    #MIN_SUB_64 :Float -4.9406564584124654e-324",
+            "    #TINY_EXACT :ExactTiny -1.0e-400",
+            "  }",
+            "}"
+        );
+        StvnDocument doc = StvnCompiler.compile(sourceText, schemaName, StvnParserConfig.DEFAULT)
+            .document()
+            .orElseThrow();
+        StvnDefsCatalog defs = doc.defs();
+        String casHash = "7".repeat(64);
+        repository.save(new SchemaMetadata(schemaName, sourceText, casHash, "finance"), sourceText, defs);
+
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(
+                 "SELECT exact_numeric_text, canonical_value_text FROM schema_symbol_catalog WHERE schema_name = ? AND symbol_fqni = ?"
+             )) {
+            assertConstantTexts(stmt, defs, schemaName, "#ZERO_HEX", "0", "0");
+            assertConstantTexts(stmt, defs, schemaName, "#ZERO_EPOCH", "0", "0");
+            assertConstantTexts(stmt, defs, schemaName, "#ZERO_EXACT_1", "0.0", "0.0");
+            assertConstantTexts(stmt, defs, schemaName, "#ZERO_EXACT_2", "0.00", "0.00");
+            assertConstantTexts(
+                stmt,
+                defs,
+                schemaName,
+                "#MIN_SUB_32",
+                "-0." + "0".repeat(44) + "1401298464324817",
+                "-1.401298464324817E-45"
+            );
+            assertConstantTexts(
+                stmt,
+                defs,
+                schemaName,
+                "#MIN_SUB_64",
+                "-0." + "0".repeat(323) + "49406564584124654",
+                "-4.9406564584124654E-324"
+            );
+            String expectedExact400 = "-0." + "0".repeat(399) + "10";
+            assertConstantTexts(stmt, defs, schemaName, "#TINY_EXACT", expectedExact400, expectedExact400);
+        }
+    }
+
+    private static void assertConstantTexts(
+            PreparedStatement stmt,
+            StvnDefsCatalog defs,
+            String schemaName,
+            String fqni,
+            String expectedExactNumeric,
+            String expectedBodyToken
+    ) throws SQLException {
+        StvnValue loweredValue = defs.findConstant(fqni).orElseThrow().value();
+        String coreCanonical = StvnCompiler.toCanonicalString(loweredValue);
+        assertTrue(
+            coreCanonical.endsWith(":body " + expectedBodyToken + "}"),
+            "Expected StvnCompiler.toCanonicalString for " + fqni + " to end with ':body " + expectedBodyToken + "}', got: " + coreCanonical
+        );
+
+        stmt.setString(1, schemaName);
+        stmt.setString(2, fqni);
+        try (ResultSet rs = stmt.executeQuery()) {
+            assertTrue(rs.next(), "Missing constant row for " + fqni);
+            assertEquals(expectedExactNumeric, rs.getString("exact_numeric_text"));
+            assertEquals(coreCanonical, rs.getString("canonical_value_text"));
+        }
     }
 }
