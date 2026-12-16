@@ -2,6 +2,7 @@ package org.stvnadore.repository.infrastructure;
 
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -9,11 +10,13 @@ import org.mockito.Mockito;
 import org.stvnadore.core.StvnCompilationResult;
 import org.stvnadore.core.StvnCompiler;
 import org.stvnadore.core.StvnParserConfig;
+import org.stvnadore.core.StvnVocabulary;
 import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.core.ir.StvnSchema;
 import org.stvnadore.core.ir.StvnValue;
 import org.stvnadore.core.ir.StvnValue.Ieee754SpecialKind;
+import org.stvnadore.core.stdlib.StvnPrelude;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 
@@ -29,6 +32,8 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -346,6 +351,300 @@ public class JdbcIndexRepositoryTest {
             assertTrue(rs.next(), "Missing constant row for " + fqni);
             assertEquals(expectedExactNumeric, rs.getString("exact_numeric_text"));
             assertEquals(coreCanonical, rs.getString("canonical_value_text"));
+        }
+    }
+
+    @Test
+    public void testFailClosedGuardRejectsForgedPreludeSymbolsAndRollsBack() throws SQLException {
+        String baseSource = "{:meta{#name \"prelude_guard\"#domain \"test\"#kind #DEFS}:defs{:OkField :Int}}";
+        StvnDocument doc = StvnCompiler.compile(baseSource, "prelude_guard.test.stvn_d", StvnParserConfig.DEFAULT)
+            .document()
+            .orElseThrow();
+        StvnSchema okSchema = doc.defs().findType(":OkField").orElseThrow();
+        StvnDefsCatalog prelude = StvnPrelude.preludeCatalog();
+
+        List<String> forgedTypeFqnis = List.of(
+            StvnVocabulary.PRELUDE_PACKAGE,
+            StvnVocabulary.PRELUDE_TYPE_UUID_LOWER_CASE,
+            StvnVocabulary.META_TYPE_DOCUMENT_KIND,
+            StvnVocabulary.PRELUDE_TYPE_JSON_RFC8259_FLOAT64,
+            StvnVocabulary.PRELUDE_TYPE_IEEE754_BIT_EXACT64,
+            StvnVocabulary.PRELUDE_IEEE754_PACKAGE + "/RogueFloat"
+        );
+
+        int idx = 0;
+        for (String badTypeFqni : forgedTypeFqnis) {
+            String hexChar = Integer.toHexString(idx + 1);
+            String casHash = hexChar.repeat(64);
+            StvnSchema candidateSchema = prelude.findType(badTypeFqni).orElse(okSchema);
+            StvnDefsCatalog forgedCatalog = new StvnDefsCatalog(
+                Map.of(badTypeFqni, candidateSchema),
+                Map.of()
+            );
+            SchemaMetadata metadata = new SchemaMetadata(
+                "prelude_type_guard_" + idx + ".test.stvn_d",
+                baseSource,
+                casHash,
+                "test"
+            );
+            assertThrows(
+                IllegalStateException.class,
+                () -> repository.save(metadata, baseSource, forgedCatalog),
+                "Expected IllegalStateException on forged Prelude nominal type FQNI: " + badTypeFqni
+            );
+            assertFalse(repository.existsByHash(casHash));
+            idx++;
+        }
+
+        StvnDefsCatalog.StvnConstant realPreludeConst = prelude.findConstant(
+            StvnVocabulary.PRELUDE_CONST_UUID_LOWER_CASE_REGEX
+        ).orElseThrow();
+        List<Map<String, StvnDefsCatalog.StvnConstant>> forgedConstantMaps = List.of(
+            Map.of(StvnVocabulary.PRELUDE_CONST_UUID_LOWER_CASE_REGEX, realPreludeConst),
+            Map.of(
+                StvnVocabulary.CONST_UUID_LOWER_CASE_REGEX,
+                new StvnDefsCatalog.StvnConstant(
+                    StvnVocabulary.CONST_UUID_LOWER_CASE_REGEX,
+                    realPreludeConst.schema(),
+                    realPreludeConst.value()
+                )
+            ),
+            Map.of("#USER_KEY", realPreludeConst),
+            Map.of(
+                StvnVocabulary.SIGIL_VALUE + "org/stvnadore/prelude/ieee754/bits/ROGUE_NAN",
+                new StvnDefsCatalog.StvnConstant(
+                    StvnVocabulary.SIGIL_VALUE + "org/stvnadore/prelude/ieee754/bits/ROGUE_NAN",
+                    realPreludeConst.schema(),
+                    realPreludeConst.value()
+                )
+            )
+        );
+
+        for (int c = 0; c < forgedConstantMaps.size(); c++) {
+            String hexChar = Integer.toHexString(10 + c);
+            String casHash = hexChar.repeat(64);
+            StvnDefsCatalog forgedCatalog = new StvnDefsCatalog(
+                Map.of(":OkField", okSchema),
+                forgedConstantMaps.get(c)
+            );
+            SchemaMetadata metadata = new SchemaMetadata(
+                "prelude_const_guard_" + c + ".test.stvn_d",
+                baseSource,
+                casHash,
+                "test"
+            );
+            assertThrows(
+                IllegalStateException.class,
+                () -> repository.save(metadata, baseSource, forgedCatalog),
+                "Expected IllegalStateException on forged Prelude constant catalog entry #" + c
+            );
+            assertFalse(repository.existsByHash(casHash));
+        }
+
+        try (Connection conn = dataSource.getConnection();
+             Statement stmt = conn.createStatement()) {
+            for (String table : List.of("version_catalog", "schema_source_audit", "schema_symbol_catalog")) {
+                try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + table)) {
+                    assertTrue(rs.next());
+                    assertEquals(0, rs.getInt(1), "Rolled-back Prelude guard must commit 0 rows to " + table);
+                }
+            }
+        }
+    }
+
+    @Test
+    public void testIeee754AndJsonPreludeUserTypesAndConstantsProjectWithoutLeakingPreludeCatalog() throws SQLException {
+        String schemaName = "ieee754_json_catalog.observability.stvn_d";
+        String sourceText = String.join("\n",
+            "{",
+            "  :meta {",
+            "    #name \"ieee754_json_catalog\"",
+            "    #domain \"observability\"",
+            "    #kind #DEFS",
+            "  }",
+            "  :defs {",
+            "    :use [",
+            "      :org/stvnadore/prelude/ieee754 { #strip }",
+            "      :org/stvnadore/prelude/ieee754/bits { #strip }",
+            "    ]",
+            "",
+            "    #STD_F32      :FiniteFloat32 1.5",
+            "    #STD_F64      :FiniteFloat64 20.0",
+            "    #JSON_NEG_0   :JsonRfc8259Float64 #NEGATIVE_ZERO",
+            "    #YAML_NAN     :Ieee754Float64 #NAN",
+            "    #CANON_QNAN32 :QuietNan32 (#QUIET_NAN #POSITIVE 0)",
+            "    #CANON_QNAN64 :QuietNan64 (#QUIET_NAN #POSITIVE 0)",
+            "    #MAX_SNAN64   :Ieee754BitExact64 (#SIGNALING_NAN #NEGATIVE 2251799813685247)",
+            "",
+            "    :SensorPayload51   :QuietNanPayload64",
+            "    :QuietNanCatalog64 :Set(:QuietNan64)",
+            "    :JsonNull          :Enum[#NULL]",
+            "    :JsonValue         :Union(",
+            "      :JsonNull",
+            "      :Boolean",
+            "      :JsonRfc8259Float64",
+            "      :String",
+            "      :Seq(:JsonValue)",
+            "      :Map(:String :JsonValue)",
+            "    )",
+            "",
+            "    :package :aliased {",
+            "      :use [ :org/stvnadore/prelude/ieee754 { :JsonRfc8259Float64 :JsonFloat64 } ]",
+            "      :MetricFloat64 :JsonFloat64",
+            "    }",
+            "  }",
+            "}"
+        );
+
+        StvnCompilationResult<StvnDocument> compiled = StvnCompiler.compile(
+            sourceText,
+            schemaName,
+            StvnParserConfig.DEFAULT
+        );
+        assertFalse(compiled.hasErrors(), () -> "Valid IEEE-754/JSON Prelude schema failed: " + compiled.diagnostics());
+        StvnDocument doc = compiled.document().orElseThrow();
+        StvnDefsCatalog defs = doc.defs();
+
+        // Verify in-memory TraitProfile derivation on user types built atop Prelude types
+        StvnSchema nanCatalogSchema = defs.findType(":QuietNanCatalog64").orElseThrow();
+        assertTrue(nanCatalogSchema.traits().equatable());
+        assertFalse(nanCatalogSchema.traits().comparable());
+
+        StvnSchema.UnionSchema jsonValueSchema = assertInstanceOf(
+            StvnSchema.UnionSchema.class,
+            defs.findType(":JsonValue").orElseThrow()
+        );
+        assertFalse(jsonValueSchema.traits().equatable());
+        assertFalse(jsonValueSchema.traits().comparable());
+        assertFalse(jsonValueSchema.branchSchemas().get(2).traits().comparable());
+
+        String casHash = "8".repeat(64);
+        repository.save(new SchemaMetadata(schemaName, sourceText, casHash, "observability"), sourceText, defs);
+
+        try (Connection conn = dataSource.getConnection()) {
+            try (PreparedStatement countStmt = conn.prepareStatement(
+                "SELECT COUNT(*) FROM schema_symbol_catalog WHERE schema_name = ?"
+            )) {
+                countStmt.setString(1, schemaName);
+                try (ResultSet rs = countStmt.executeQuery()) {
+                    assertTrue(rs.next());
+                    assertEquals(12, rs.getInt(1), "Expected strictly 5 user TYPE rows and 7 user CONSTANT rows (0 Prelude rows)");
+                }
+            }
+
+            try (Statement preludeLeakStmt = conn.createStatement();
+                 ResultSet rs = preludeLeakStmt.executeQuery(
+                     "SELECT COUNT(*) FROM schema_symbol_catalog "
+                         + "WHERE symbol_fqni LIKE ':org/stvnadore/prelude%' "
+                         + "OR symbol_fqni LIKE '#org/stvnadore/prelude%'"
+                 )) {
+                assertTrue(rs.next());
+                assertEquals(0, rs.getInt(1), "Zero Standard Library Prelude symbols may ever enter schema_symbol_catalog");
+            }
+
+            // Assert all 11 columns across user nominal types
+            assertFullSymbolRow(conn, schemaName, ":SensorPayload51", "TYPE", ":Int", true, false, "51", null, null, null, null);
+            assertFullSymbolRow(conn, schemaName, ":QuietNanCatalog64", "TYPE", ":Set", false, false, null, null, null, null, null);
+            assertFullSymbolRow(conn, schemaName, ":JsonNull", "TYPE", ":Enum", false, false, null, null, null, null, null);
+            assertFullSymbolRow(conn, schemaName, ":JsonValue", "TYPE", ":Union", false, false, null, null, null, null, null);
+            assertFullSymbolRow(conn, schemaName, ":aliased/MetricFloat64", "TYPE", ":Union", false, false, null, null, null, null, null);
+
+            // Assert all 11 columns across branded finite scalar, sentinel union, and NaN tuple/union constants (Guard 2)
+            assertFullConstantRow(conn, defs, schemaName, "#STD_F32", ":Float", false, false, "32", "1.5", List.of("1.5"));
+            assertFullConstantRow(conn, defs, schemaName, "#STD_F64", ":Float", false, false, "64", "20.0", List.of("20.0"));
+            assertFullConstantRow(conn, defs, schemaName, "#JSON_NEG_0", ":Union", false, false, null, null, List.of("#NEGATIVE_ZERO"));
+            assertFullConstantRow(conn, defs, schemaName, "#YAML_NAN", ":Union", false, false, null, null, List.of("#NAN"));
+            assertFullConstantRow(
+                conn, defs, schemaName, "#CANON_QNAN32", ":Tuple", false, false, null, null,
+                List.of("(#QUIET_NAN #POSITIVE 0)")
+            );
+            assertFullConstantRow(
+                conn, defs, schemaName, "#CANON_QNAN64", ":Tuple", false, false, null, null,
+                List.of("(#QUIET_NAN #POSITIVE 0)")
+            );
+            assertFullConstantRow(
+                conn, defs, schemaName, "#MAX_SNAN64", ":Union", false, false, null, null,
+                List.of("#SIGNALING_NAN", "#NEGATIVE", "2251799813685247")
+            );
+        }
+    }
+
+    private static void assertFullConstantRow(
+            Connection conn,
+            StvnDefsCatalog defs,
+            String schemaName,
+            String fqni,
+            String expectedRootKind,
+            boolean expectedUnsigned,
+            boolean expectedExactDecimal,
+            @Nullable String expectedCapacity,
+            @Nullable String expectedExactNumeric,
+            List<String> expectedBodyTokens
+    ) throws SQLException {
+        StvnValue loweredValue = defs.findConstant(fqni).orElseThrow().value();
+        String expectedCanonical = StvnCompiler.toCanonicalString(loweredValue);
+        for (String token : expectedBodyTokens) {
+            assertTrue(
+                expectedCanonical.contains(token),
+                "Expected canonical value string for " + fqni + " to contain '" + token + "', got: " + expectedCanonical
+            );
+        }
+        assertFullSymbolRow(
+            conn,
+            schemaName,
+            fqni,
+            "CONSTANT",
+            expectedRootKind,
+            expectedUnsigned,
+            expectedExactDecimal,
+            expectedCapacity,
+            null,
+            null,
+            expectedExactNumeric,
+            expectedCanonical
+        );
+    }
+
+    private static void assertFullSymbolRow(
+            Connection conn,
+            String schemaName,
+            String fqni,
+            String expectedCategory,
+            String expectedRootKind,
+            boolean expectedUnsigned,
+            boolean expectedExactDecimal,
+            @Nullable String expectedCapacity,
+            @Nullable String expectedTemporalQualifier,
+            @Nullable String expectedIanaZone,
+            @Nullable String expectedExactNumeric,
+            @Nullable String expectedCanonicalValue
+    ) throws SQLException {
+        String sql = "SELECT symbol_category, root_kind, is_unsigned, is_exact_decimal, "
+            + "numeric_capacity_text, temporal_qualifier, iana_zone, exact_numeric_text, canonical_value_text "
+            + "FROM schema_symbol_catalog WHERE schema_name = ? AND symbol_fqni = ?";
+        try (PreparedStatement stmt = conn.prepareStatement(sql)) {
+            stmt.setString(1, schemaName);
+            stmt.setString(2, fqni);
+            try (ResultSet rs = stmt.executeQuery()) {
+                assertTrue(rs.next(), "Missing schema_symbol_catalog row for " + fqni);
+                assertEquals(expectedCategory, rs.getString("symbol_category"));
+                assertEquals(expectedRootKind, rs.getString("root_kind"));
+                assertEquals(expectedUnsigned, rs.getBoolean("is_unsigned"));
+                assertEquals(expectedExactDecimal, rs.getBoolean("is_exact_decimal"));
+                assertNullableColumn(expectedCapacity, rs.getString("numeric_capacity_text"), "numeric_capacity_text");
+                assertNullableColumn(expectedTemporalQualifier, rs.getString("temporal_qualifier"), "temporal_qualifier");
+                assertNullableColumn(expectedIanaZone, rs.getString("iana_zone"), "iana_zone");
+                assertNullableColumn(expectedExactNumeric, rs.getString("exact_numeric_text"), "exact_numeric_text");
+                assertNullableColumn(expectedCanonicalValue, rs.getString("canonical_value_text"), "canonical_value_text");
+            }
+        }
+    }
+
+    private static void assertNullableColumn(@Nullable String expected, @Nullable String actual, String colName) {
+        if (expected == null) {
+            assertNull(actual, "Expected NULL for column " + colName + ", got: " + actual);
+        } else {
+            assertEquals(expected, actual, "Mismatch on column " + colName);
         }
     }
 }

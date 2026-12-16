@@ -6,11 +6,11 @@
 [![Storage Topology](https://img.shields.io/badge/Storage-2%2F64%20CAS%20Sharding-orange.svg)]()
 [![Null Safety](https://img.shields.io/badge/NullMarked-JSpecify%201.0.0-brightgreen.svg)]()
 
-Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catalog service for Strongly Typed Value Notation (STVN) 2.0.0. The server exposes a high-throughput, non-blocking REST API powered by Javalin 6 and Java 21 Virtual Threads, backed by PostgreSQL (or embedded H2) and a deterministic 2/64 `.stvn_cas.stvn` filesystem CAS store.
+Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catalog service for Strongly Typed Value Notation (STVN) 2.0.1. The server exposes a high-throughput, non-blocking REST API powered by Javalin 6 and Java 21 Virtual Threads, backed by PostgreSQL (or embedded H2) and a deterministic 2/64 `.stvn_cas.stvn` filesystem CAS store.
 
 ---
 
-- Version: 2.0.1 - 2026.12.13
+- Version: 2.0.1 - 2026.12.15
 
 ---
 
@@ -327,6 +327,7 @@ During publication and sweeper recovery, `JdbcIndexRepository` projects every no
 * 128-bit nanosecond `:TimeEpoch` constants (`{ #ns } :TimeEpoch`) persist exact tick counts (`BigInteger.toString()`) and scale qualifier `#ns`.
 * Tripartite `:DateTime` constants (`#offset`, `#zoned`, `#audited`) preserve exact temporal mode qualifiers and IANA zone identifiers (such as `America/New_York`).
 * **Universal Unsigned Zero & Finite Numeric Domain Enforcement (`E009`)**: Zero-Trust ingress rejects signed negative zero (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`) and continuous IEEE-754 subnormal zero-ties (`|v| <= 2^-150` on `{ #size 32 } :Float` and `|v| <= 2^-1075` on 64-bit `:Float`) with HTTP `422` (`E009` / `ERR_INVALID_NUMERIC_LITERAL`) and zero `.stvn_cas.stvn` or catalog writes, while `JdbcIndexRepository` enforces a fail-closed `IllegalStateException` guard against prohibited non-finite (`NaN`, `+Infinity`, `-Infinity`) or negative-zero `StvnValue.StvnFloat` states.
+* **Four-Package Standard Library Prelude Bridge & Non-Prelude Catalog Isolation (`55` Symbols)**: Schemas importing `:org/stvnadore/prelude` (`17` types, `8` regex constants), `:org/stvnadore/prelude/meta` (`4` types), `:org/stvnadore/prelude/ieee754` (`11` coarse IEEE-754 and RFC 8259 JSON interchange types), and `:org/stvnadore/prelude/ieee754/bits` (`15` bit-exact 22-bit and 51-bit NaN payload types, including `:Ieee754BitExact32` and `:Ieee754BitExact64`) publish as `.stvn_d` and Strategy `0x8` `.stvn_bd` frames without inserting any of the `55` Prelude symbols into `schema_symbol_catalog`, backed by a fail-closed `IllegalStateException` transaction-rollback guard in `JdbcIndexRepository`.
 
 ### Enum Subset CAS Hashing Invariants & Non-Collision Guarantees
 
@@ -429,7 +430,9 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 
 ## v2.0.1
 
-- 2026.12.13
+- 2026.12.15
+- Aligned with the `stvnadore-core:2.0.1` four-package (`55`-symbol) Standard Library Prelude (`:org/stvnadore/prelude`, `:org/stvnadore/prelude/meta`, `:org/stvnadore/prelude/ieee754`, and `:org/stvnadore/prelude/ieee754/bits`), certifying Zero-Trust `.stvn_d` and Strategy `0x8` `.stvn_bd` ingress, on-demand `Accept: application/stvn-bin` Strategy `0x8` content negotiation for `:QuietNanTag` / `:SignalingNanTag` discriminated multi-tuple `:Union`s (`:Ieee754BitExact32`, `:Ieee754BitExact64`) and recursive `:JsonValue` schemas, and `RelationalProjectionSweeper` reconciliation.
+- Added a fail-closed `IllegalStateException` defense-in-depth guard with explicit JDBC transaction rollback in `JdbcIndexRepository` rejecting any forged `:org/stvnadore/prelude/*` or `#org/stvnadore/prelude/*` symbol in `schema_symbol_catalog` while certifying lossless projection of user-declared IEEE-754 and RFC 8259 JSON `:Type` and `#CONST` definitions.
 - Aligned with `stvnadore-core:2.0.1` to enforce the Universal Unsigned Zero & Finite Numeric Domain Invariant across Zero-Trust `.stvn_d` and Strategy `0x8` `.stvn_bd` schema ingress (`E009` / `ERR_INVALID_NUMERIC_LITERAL`) while preserving 100% SHA-256 CAS digest compatibility on existing valid schemas.
 - Eliminated unreachable non-finite (`NaN`, `+Infinity`, `-Infinity`) and signed negative-zero (`-0.0`) branches in `JdbcIndexRepository` in favor of a fail-closed `IllegalStateException` defense-in-depth guard with explicit JDBC transaction rollback.
 - Certified lossless `schema_symbol_catalog` projection across unsigned zero radices (`0`, `0x0`, `0b0`, `0o0`), scale-preserved `{ #exact } :Float` decimals (`0.0` vs. `0.00`, `-1.0e-400`), and smallest representable IEEE-754 subnormals (`±1.401298464324817e-45` on `{ #size 32 } :Float` and `±4.9406564584124654e-324` on 64-bit `:Float`).

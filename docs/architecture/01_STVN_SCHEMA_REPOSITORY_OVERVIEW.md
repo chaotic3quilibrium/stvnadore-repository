@@ -116,6 +116,7 @@ The engine compiles textual schemas via `StvnCompiler.compile(sourceText, schema
 * Raw horizontal tab characters (`\t`, `U+0009`) outside fenced string literals fail compilation with `E001` (`ERR_TAB_CHARACTER_FORBIDDEN`).
 * Reserved `stvn_*` system domains fail closed under `StvnParserConfig.DEFAULT` with `E038` (`ERR_RESERVED_DOMAIN_PROHIBITED`).
 * Signed negative-zero literals (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`, `-0.00`, `-0.0e0`) and continuous IEEE-754 `roundTiesToEven` subnormal zero-ties (`0 < |v| <= 2^-150` on `{ #size 32 } :Float`; `0 < |v| <= 2^-1075` on 64-bit `:Float`) across metadata facets and `#CONST` declarations fail closed with `E009` (`ERR_INVALID_NUMERIC_LITERAL`) prior to CAS or relational persistence.
+* Direct-package `:use` sub-package isolation (`E030` / `UNDEFINED_TYPE`), unknown reserved `:use` package targets (`E035` / `ERR_UNRESOLVED_PACKAGE_IN_HERMETIC_DOCUMENT`), spoofed `:package :org/stvnadore/*` enclosures (`E037` / `ERR_RESERVED_PACKAGE_PROHIBITED`), and Two-Tier IEEE-754 & RFC 8259 JSON Prelude constraints (`E008` `TRAIT_VIOLATION`, `E009` `ERR_INTEGER_OVERFLOW`, `E012` `ERR_CONSTRAINT_VIOLATION`, `E027` `ERR_INCOMPATIBLE_NOMINAL_TYPE`) fail closed across the four-package (`55`-symbol) Standard Library Prelude (`:org/stvnadore/prelude`, `:org/stvnadore/prelude/meta`, `:org/stvnadore/prelude/ieee754`, `:org/stvnadore/prelude/ieee754/bits`).
 
 ### Gate 2: Pure-IR Structure and Identity Invariants
 Following compilation into `org.stvnadore.core.ir.StvnDocument`, the engine verifies Document Identity and structural invariants:
@@ -127,7 +128,7 @@ Following compilation into `org.stvnadore.core.ir.StvnDocument`, the engine veri
 * **Structural Purity:** `StvnDocument` must satisfy `hasDefsSection() && !hasRootType() && !hasPayload() && !hasIncludes()`.
 
 ### Canonical Flattening & Exported Interface Retention
-* `StvnSchemaFlattener.flatten(Map.of(flattenerName, sourceText), flattenerName)` resolves `:package` enclosures into Fully Qualified Nominal Identifiers (FQNIs), applies unary `#strip`, elides `W003` tautological facets, and incorporates the collapsed `:meta` block.
+* `StvnSchemaFlattener.flatten(Map.of(flattenerName, sourceText), flattenerName)` resolves `:package` enclosures and `:use` bindings (`#strip` and explicit alias maps) into Fully Qualified Nominal Identifiers (FQNIs), excludes all `55` implicit Standard Library Prelude symbols (`47` nominal types and `8` regex constants), elides `W003` tautological facets, and incorporates the collapsed `:meta` block.
 * Flat definition schemas (`.stvn_d`) retain all exported package interface definitions without dead-code elimination.
 * The 64-character lowercase hexadecimal CAS address is computed as:
   $$\text{CAS Hash} = \text{SHA-256}(\text{shapeSignature.getBytes(StandardCharsets.UTF\_8)})$$
@@ -203,6 +204,8 @@ Index:
 Index:
 * `CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);`
 
+`JdbcIndexRepository.save` projects strictly user-declared `:Type` and `#CONST` entries (including definitions referencing `:org/stvnadore/prelude/ieee754` and `:org/stvnadore/prelude/ieee754/bits`), inserting `0` of the `55` Standard Library Prelude symbols and rolling back atomically with `IllegalStateException` on any forged Prelude FQNI or prohibited non-finite / negative-zero `StvnValue.StvnFloat` state.
+
 ---
 
 ## 5. REST API Specification
@@ -240,7 +243,7 @@ Index:
 * **Path**: `/api/v1/schemas/cas/{hash}`
 * **Headers**:
   * `Accept: application/stvn` (default): Returns unwrapped UTF-8 `.stvn_d` schema source (`Content-Type: application/stvn`).
-  * `Accept: application/stvn-bin`: Returns an on-demand Strategy `0x8` `.stvn_bd` binary definitions frame with CRC-32C trailer (`Content-Type: application/stvn-bin`).
+  * `Accept: application/stvn-bin`: Returns an on-demand Strategy `0x8` `.stvn_bd` binary definitions frame with CRC-32C trailer (`Content-Type: application/stvn-bin`), including schemas referencing `:QuietNanTag` / `:SignalingNanTag` discriminated multi-tuple `:Ieee754BitExact32` and `:Ieee754BitExact64` unions and recursive `:JsonValue` definitions.
 * **Status Codes**:
   * `200 OK`: Schema payload returned in the negotiated media type.
   * `400 Bad Request`: Hash parameter is not a 64-character hexadecimal string.
