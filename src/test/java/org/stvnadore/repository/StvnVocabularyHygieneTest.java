@@ -1,14 +1,18 @@
 package org.stvnadore.repository;
 
+import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.stvnadore.core.StvnVocabulary;
+import org.stvnadore.core.stdlib.StvnPrelude;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -22,6 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * single-source-of-truth compliance, zero invented or purged 1.x type literals, and Mermaid
  * diagram syntax compliance across {@code ij_stvnadore_repository}.
  */
+@NullMarked
 class StvnVocabularyHygieneTest {
 
     private static final Path MAIN_JAVA_ROOT = Path.of("src/main/java/org/stvnadore/repository");
@@ -33,31 +38,39 @@ class StvnVocabularyHygieneTest {
      * Exact STVN vocabulary string literals that must never be hardcoded in production Java files
      * outside {@link StvnVocabulary}.
      */
-    private static final Set<String> FORBIDDEN_EXACT_STRING_LITERALS = Set.of(
-        // Built-in types
-        ":Boolean", ":Int", ":Float", ":String", ":TimeEpoch", ":DateTime",
-        ":Seq", ":Set", ":Map", ":Tuple", ":Option", ":Either", ":Union", ":Enum",
-        ":MapEntry",
-        // Document & module keywords
-        ":meta", ":defs", ":type", ":body", ":include", ":package", ":use",
-        // Facet keywords
-        "#unsigned", "#exact", "#invertible", "#preserveIndent",
-        "#offset", "#zoned", "#audited", "#equatable", "#comparable",
-        "#s", "#ms", "#us", "#ns",
-        "#size", "#minSize", "#maxSize", "#minIncl", "#minExcl", "#maxExcl", "#maxIncl",
-        "#regex", "#filterIncl", "#filterExcl", "#strip",
-        "#name", "#domain", "#kind",
-        // Document kind symbols
-        "#BODY", "#DEFS", "#BODY_INCLUDE", "#DEFS_INCLUDE",
-        // Built-in constant & wrapper symbols
-        "#TRUE", "#FALSE", "#T", "#F",
-        "#Some", "#None", "#S", "#N",
-        "#Left", "#Right", "#L", "#R",
-        // Special float literals
-        "NaN", "+Infinity", "-Infinity", "-0.0",
-        // Sigils
-        ":", "#"
-    );
+    private static final Set<String> FORBIDDEN_EXACT_STRING_LITERALS = buildForbiddenExactStringLiterals();
+
+    private static Set<String> buildForbiddenExactStringLiterals() {
+        Set<String> forbidden = new LinkedHashSet<>(Set.of(
+            // Built-in types
+            ":Boolean", ":Int", ":Float", ":String", ":TimeEpoch", ":DateTime",
+            ":Seq", ":Set", ":Map", ":Tuple", ":Option", ":Either", ":Union", ":Enum",
+            ":MapEntry",
+            // Document & module keywords
+            ":meta", ":defs", ":type", ":body", ":include", ":package", ":use",
+            // Facet keywords
+            "#unsigned", "#exact", "#invertible", "#preserveIndent",
+            "#offset", "#zoned", "#audited", "#equatable", "#comparable",
+            "#s", "#ms", "#us", "#ns",
+            "#size", "#minSize", "#maxSize", "#minIncl", "#minExcl", "#maxExcl", "#maxIncl",
+            "#regex", "#filterIncl", "#filterExcl", "#strip",
+            "#name", "#domain", "#kind",
+            // Document kind symbols
+            "#BODY", "#DEFS", "#BODY_INCLUDE", "#DEFS_INCLUDE",
+            // Built-in constant & wrapper symbols
+            "#TRUE", "#FALSE", "#T", "#F",
+            "#Some", "#None", "#S", "#N",
+            "#Left", "#Right", "#L", "#R",
+            // Special float literals
+            "NaN", "+Infinity", "-Infinity", "-0.0",
+            // Sigils
+            ":", "#"
+        ));
+        forbidden.addAll(StvnPrelude.declaredPreludePackages());
+        forbidden.addAll(StvnPrelude.preludeCatalog().nominalTypes().keySet());
+        forbidden.addAll(StvnPrelude.preludeCatalog().constants().keySet());
+        return Collections.unmodifiableSet(forbidden);
+    }
 
     /**
      * Regex matching invented non-spec type names (:Value, :Any, :Record, :Product, :MapEntry)
@@ -82,6 +95,12 @@ class StvnVocabularyHygieneTest {
     @DisplayName("TC-HYGIENE-01: Zero hardcoded STVN vocabulary string literals in src/main/java")
     void zeroHardcodedStvnVocabularyStringLiteralsInMainSource() throws IOException {
         assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.SIGIL_TYPIC));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_PACKAGE));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_META_PACKAGE));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_IEEE754_PACKAGE));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_IEEE754_BITS_PACKAGE));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_TYPE_JSON_RFC8259_FLOAT64));
+        assertTrue(FORBIDDEN_EXACT_STRING_LITERALS.contains(StvnVocabulary.PRELUDE_TYPE_IEEE754_BIT_EXACT64));
         List<String> violations = new ArrayList<>();
 
         try (Stream<Path> paths = Files.walk(MAIN_JAVA_ROOT)) {

@@ -39,7 +39,7 @@ The STVN ecosystem divides architectural governance between two authoritative sp
    - Syntax and formal ANTLR grammar definitions (`StvnLexer.g4`, `StvnParser.g4`).
    - Pure Canonical Intermediate Representation (`org.stvnadore.core.ir.StvnDocument`, `StvnDefsCatalog`, `StvnSchema`, `StvnValue`) and lowering rules.
    - Document Identity (`:meta`) grammar, metadata control bytes, and hermetic definition schemas.
-   - Standard library prelude declarations (`:org/stvnadore/prelude/*`).
+   - Four-package (`55`-symbol) Standard Library Prelude declarations (`:org/stvnadore/prelude`, `:org/stvnadore/prelude/meta`, `:org/stvnadore/prelude/ieee754`, and `:org/stvnadore/prelude/ieee754/bits`).
    - Binary serialization strategies (`BinaryEncodingStrategy`), Byte 4 and Byte 5 framing, and memory-mapped reader APIs.
 
 2. **`STVN_REPOSITORY_SPEC.md` Governance Scope:**
@@ -269,7 +269,7 @@ CREATE TABLE IF NOT EXISTS schema_symbol_catalog (
 CREATE INDEX IF NOT EXISTS idx_schema_symbol_catalog_fqni ON schema_symbol_catalog (symbol_fqni);
 ```
 
-`JdbcIndexRepository` enforces the Universal Unsigned Zero & Finite Numeric Domain Invariant during `schema_symbol_catalog` projection: `resolveExactNumericText` verifies `floatValue.specialKind() == Ieee754SpecialKind.FINITE && !floatValue.negativeZero()` (rolling back the transaction and throwing `IllegalStateException` on any prohibited non-finite or signed negative-zero IR state) and persists finite values via `BigDecimal.toPlainString()`, preserving exact `{ #exact } :Float` fractional zero scale (`0.0` vs. `0.00`).
+`JdbcIndexRepository` enforces both non-Prelude catalog isolation and the Universal Unsigned Zero & Finite Numeric Domain Invariant during `schema_symbol_catalog` projection: `save` projects strictly user-declared `:Type` and `#CONST` entries (`0` of the `55` Standard Library Prelude symbols inserted, rolling back the transaction and throwing `IllegalStateException` on any forged `:org/stvnadore/prelude/*` or `#org/stvnadore/prelude/*` symbol FQNI), while `resolveExactNumericText` verifies `floatValue.specialKind() == Ieee754SpecialKind.FINITE && !floatValue.negativeZero()` (rolling back and throwing `IllegalStateException` on any prohibited non-finite or signed negative-zero IR state) and persists finite values via `BigDecimal.toPlainString()`, preserving exact `{ #exact } :Float` fractional zero scale (`0.0` vs. `0.00`).
 
 ---
 
@@ -361,6 +361,7 @@ Schemas undergo accumulating pure-IR compilation via `StvnCompiler.compile(..., 
 4. **Stem Slot 0 Matching:** The declared `#name` must match filename stem slot 0 (`<name>` in `<name>.<domain>.stvn_d` or `<name>.stvn_d`). Core warning `W001` (`WARN_DOCUMENT_NAME_MISMATCH`) is promoted to repository Gate 2 error `E031` (`ERR_SCHEMA_IDENTITY_MISMATCH`) preserving exact token coordinates.
 5. **Stem Slot 1 Domain Verification:** If the schema filename includes domain in slot 1 (`<name>.<domain>.stvn_d`), the declared `#domain` must match slot 1 (`E033` / `ERR_DOCUMENT_DOMAIN_MISMATCH`).
 6. **Universal Unsigned Zero & Finite Numeric Domain Gate (`E009`):** Schemas containing signed negative-zero literals (`-0`, `-0x0`, `-0b0`, `-0o0`, `-0.0`, `-0.00`, `-0.0e0`) or continuous IEEE-754 `roundTiesToEven` subnormal zero-ties (`0 < |v| <= 2^-150` on `{ #size 32 } :Float`; `0 < |v| <= 2^-1075` on 64-bit `:Float`) in metadata facets or `#CONST` definitions fail closed during pure-IR compilation with HTTP `422` (`E009` / `ERR_INVALID_NUMERIC_LITERAL`), writing zero `.stvn_cas.stvn` shards and committing zero catalog rows.
+7. **Standard Library Prelude & Closed Reserved Namespace Gate (`E008`, `E009`, `E012`, `E027`, `E030`, `E035`, `E037`):** Schemas violating direct-package `:use` sub-package isolation (`E030`), referencing unknown `:org/stvnadore/*` `:use` targets (`E035`), spoofing `:package :org/stvnadore/*` namespaces (`E037`), or violating IEEE-754 and RFC 8259 JSON Prelude trait, capacity, sentinel-subset, non-zero signaling-NaN payload, or nominal-brand rules (`E008`, `E009`, `E012`, `E027`) fail closed with HTTP `422`, writing zero `.stvn_cas.stvn` shards and committing zero catalog rows.
 
 ### 5.4 Gate 3: Canonical CAS Hashing & Preimage Calculation
 
@@ -418,7 +419,7 @@ Implementations of `stvnadore-repository` must satisfy this verification checkli
 - [x] **Check 2 (Alias Conflict Pre-check):** Check `findByCasHash(casHash)` during publication. Return `PublishResult.AliasConflict` (HTTP 409) if hash exists under a different name.
 - [x] **Check 3 (Idempotent Collision):** Return `PublishResult.IdempotentCollision` (HTTP 200) only when both schema name and hash match.
 - [x] **Check 4 (Schema Mutation Conflict):** Return `PublishResult.SchemaConflict` (HTTP 409) when schema name exists with a different hash.
-- [x] **Check 5 (Fail-Closed Pure-IR Intake):** Compile exclusively via `StvnCompiler.compile` into `org.stvnadore.core.ir.StvnDocument` with zero ANTLR CST coupling, rejecting raw tabs (`E001`), signed negative zero and continuous IEEE-754 subnormal zero-ties (`E009`), reserved `stvn_*` domains (`E038`), and `#size` on `:String` with HTTP 422.
+- [x] **Check 5 (Fail-Closed Pure-IR Intake):** Compile exclusively via `StvnCompiler.compile` into `org.stvnadore.core.ir.StvnDocument` with zero ANTLR CST coupling, rejecting raw tabs (`E001`), signed negative zero and continuous IEEE-754 subnormal zero-ties (`E009`), direct-package `:use` leaks and closed `:org/stvnadore/*` namespace violations (`E030`, `E035`, `E037`), IEEE-754 / RFC 8259 JSON Prelude illegal states (`E008`, `E009`, `E012`, `E027`), reserved `stvn_*` domains (`E038`), and `#size` on `:String` with HTTP 422.
 - [x] **Check 6 (Clean-Sheet 2/64 Envelope Persistence):** Package envelopes exclusively as `<prefix_2>/<full_hash_64>.stvn_cas.stvn` using `:meta{#name "<casHash>"#domain "stvn_cas"#kind #BODY}`, `:Tuple(:SchemaName :StvnDef)`, and `.stvn_d`.
 - [x] **Check 7 (Forensic Quarantine):** Relocate corrupt or tampered CAS files to `.quarantine/` with sanitized diagnostic tags.
-- [x] **Check 8 (Lossless Pure-IR Relational Projection):** Persist domain metadata and lossless `StvnDefsCatalog` nominal types and constants into `schema_symbol_catalog` without 32-bit or 64-bit SQL numeric or timestamp truncation, failing closed with `IllegalStateException` on any prohibited non-finite or signed negative-zero `StvnValue.StvnFloat` state.
+- [x] **Check 8 (Lossless Pure-IR Relational Projection):** Persist domain metadata and lossless non-Prelude `StvnDefsCatalog` nominal types and constants into `schema_symbol_catalog` without 32-bit or 64-bit SQL numeric or timestamp truncation, failing closed with `IllegalStateException` and JDBC transaction rollback on any forged `:org/stvnadore/prelude/*` or `#org/stvnadore/prelude/*` symbol or any prohibited non-finite or signed negative-zero `StvnValue.StvnFloat` state.

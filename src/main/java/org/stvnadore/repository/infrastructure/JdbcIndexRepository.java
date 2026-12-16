@@ -7,6 +7,7 @@ import org.stvnadore.core.ir.StvnDefsCatalog;
 import org.stvnadore.core.ir.StvnSchema;
 import org.stvnadore.core.ir.StvnValue;
 import org.stvnadore.core.ir.StvnValue.Ieee754SpecialKind;
+import org.stvnadore.core.stdlib.StvnPrelude;
 import org.stvnadore.repository.domain.DuplicateIndexException;
 import org.stvnadore.repository.domain.SchemaMetadata;
 import org.stvnadore.repository.ports.IndexRepositoryPort;
@@ -31,6 +32,11 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
     private static final String SYMBOL_CATEGORY_TYPE = "TYPE";
     private static final String SYMBOL_CATEGORY_CONSTANT = "CONSTANT";
     private static final String ROOT_KIND_POISONED = "POISONED";
+    private static final String PRELUDE_TYPIC_NAMESPACE_PREFIX = StvnVocabulary.PRELUDE_PACKAGE + "/";
+    private static final String PRELUDE_VALUE_NAMESPACE_PREFIX =
+        StvnVocabulary.SIGIL_VALUE
+            + StvnVocabulary.PRELUDE_PACKAGE.substring(StvnVocabulary.SIGIL_TYPIC.length())
+            + "/";
 
     private final DataSource dataSource;
 
@@ -83,6 +89,7 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
                     try (PreparedStatement stmt = conn.prepareStatement(insertSymbolSql)) {
                         for (Map.Entry<String, StvnSchema> entry : defsCatalog.nominalTypes().entrySet()) {
                             String fqni = entry.getKey();
+                            assertNonPreludeSymbolFqni(fqni);
                             StvnSchema schema = entry.getValue();
                             stmt.setString(1, metadata.schemaName());
                             stmt.setString(2, fqni);
@@ -100,7 +107,9 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
 
                         for (Map.Entry<String, StvnDefsCatalog.StvnConstant> entry : defsCatalog.constants().entrySet()) {
                             String fqni = entry.getKey();
+                            assertNonPreludeSymbolFqni(fqni);
                             StvnDefsCatalog.StvnConstant constant = entry.getValue();
+                            assertNonPreludeSymbolFqni(constant.fqni());
                             StvnSchema schema = constant.schema();
                             StvnValue value = constant.value();
                             stmt.setString(1, metadata.schemaName());
@@ -133,6 +142,19 @@ public class JdbcIndexRepository implements IndexRepositoryPort {
             }
         } catch (SQLException e) {
             throw new RuntimeException("Failed to obtain database connection", e);
+        }
+    }
+
+    private static void assertNonPreludeSymbolFqni(String fqni) {
+        StvnDefsCatalog prelude = StvnPrelude.preludeCatalog();
+        if (fqni.equals(StvnVocabulary.PRELUDE_PACKAGE)
+            || fqni.startsWith(PRELUDE_TYPIC_NAMESPACE_PREFIX)
+            || fqni.startsWith(PRELUDE_VALUE_NAMESPACE_PREFIX)
+            || prelude.nominalTypes().containsKey(fqni)
+            || prelude.findConstant(fqni).isPresent()) {
+            throw new IllegalStateException(
+                "Standard Library Prelude symbol is prohibited in schema_symbol_catalog: " + fqni
+            );
         }
     }
 
