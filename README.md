@@ -10,7 +10,7 @@ Production Content-Addressable Storage (CAS) and Pure-IR Relational Schema Catal
 
 ---
 
-- Version: 2.0.1 - 2026.12.15
+- Version: 2.0.1 - 2026.12.18
 
 ---
 
@@ -430,7 +430,7 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 
 ## v2.0.1
 
-- 2026.12.15
+- 2026.12.18
 - Aligned with the `stvnadore-core:2.0.1` four-package (`55`-symbol) Standard Library Prelude (`:org/stvnadore/prelude`, `:org/stvnadore/prelude/meta`, `:org/stvnadore/prelude/ieee754`, and `:org/stvnadore/prelude/ieee754/bits`), certifying Zero-Trust `.stvn_d` and Strategy `0x8` `.stvn_bd` ingress, on-demand `Accept: application/stvn-bin` Strategy `0x8` content negotiation for `:QuietNanTag` / `:SignalingNanTag` discriminated multi-tuple `:Union`s (`:Ieee754BitExact32`, `:Ieee754BitExact64`) and recursive `:JsonValue` schemas, and `RelationalProjectionSweeper` reconciliation.
 - Added a fail-closed `IllegalStateException` defense-in-depth guard with explicit JDBC transaction rollback in `JdbcIndexRepository` rejecting any forged `:org/stvnadore/prelude/*` or `#org/stvnadore/prelude/*` symbol in `schema_symbol_catalog` while certifying lossless projection of user-declared IEEE-754 and RFC 8259 JSON `:Type` and `#CONST` definitions.
 - Aligned with `stvnadore-core:2.0.1` to enforce the Universal Unsigned Zero & Finite Numeric Domain Invariant across Zero-Trust `.stvn_d` and Strategy `0x8` `.stvn_bd` schema ingress (`E009` / `ERR_INVALID_NUMERIC_LITERAL`) while preserving 100% SHA-256 CAS digest compatibility on existing valid schemas.
