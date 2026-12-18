@@ -10,6 +10,45 @@
 
 ---
 
+**Table of Contents**
+
+<!-- TOC -->
+* [STVN Architecture Specification: Schema Repository Server & CAS Catalog Invariants](#stvn-architecture-specification-schema-repository-server--cas-catalog-invariants)
+  * [1. Scope & Ecosystem Authority](#1-scope--ecosystem-authority)
+    * [1.1 The Ecosystem Role of the Schema Repository](#11-the-ecosystem-role-of-the-schema-repository)
+    * [1.2 Division of Architectural Authority](#12-division-of-architectural-authority)
+    * [1.3 Strict Payload & Intermediate File Exclusions (Non-Goals)](#13-strict-payload--intermediate-file-exclusions-non-goals)
+  * [2. The Nominal Bijectivity Invariant ($1:1$ Law)](#2-the-nominal-bijectivity-invariant-11-law)
+    * [2.1 The Bijectivity Theorem](#21-the-bijectivity-theorem)
+    * [2.2 Opaque Nominal Preimage Invariant](#22-opaque-nominal-preimage-invariant)
+    * [2.3 Binary Strategy `0x7` Resolution & Content Negotiation Invariant](#23-binary-strategy-0x7-resolution--content-negotiation-invariant)
+    * [2.4 Non-Blocking Tautology Governance (W003) & CAS Invariance](#24-non-blocking-tautology-governance-w003--cas-invariance)
+  * [3. Dual-Tier Storage Architecture](#3-dual-tier-storage-architecture)
+    * [3.1 Physical CAS Storage Tier](#31-physical-cas-storage-tier)
+      * [3.1.1 2/64 Hexadecimal Sharding Layout](#311-264-hexadecimal-sharding-layout)
+      * [3.1.2 CAS Envelope Document Format](#312-cas-envelope-document-format)
+    * [3.2 Relational Catalog Tier](#32-relational-catalog-tier)
+      * [3.2.1 Table: `version_catalog`](#321-table-version_catalog)
+      * [3.2.2 Mandate for `uq_version_catalog_cas_hash`](#322-mandate-for-uq_version_catalog_cas_hash)
+      * [3.2.3 Table: `schema_source_audit`](#323-table-schema_source_audit)
+      * [3.2.4 Table: `schema_symbol_catalog`](#324-table-schema_symbol_catalog)
+  * [4. Ingress State Machine & Conflict Calculus](#4-ingress-state-machine--conflict-calculus)
+    * [4.1 Ingress Conflict Calculus Matrix](#41-ingress-conflict-calculus-matrix)
+  * [5. Ingress Gates & Presentation Sanitization](#5-ingress-gates--presentation-sanitization)
+    * [5.1 Perimeter Capacity Bounds](#51-perimeter-capacity-bounds)
+    * [5.2 Gate 1: Filename Extension Hygiene](#52-gate-1-filename-extension-hygiene)
+    * [5.3 Gate 2: Pure-IR Document Identity & Bijectivity Enforcement](#53-gate-2-pure-ir-document-identity--bijectivity-enforcement)
+    * [5.4 Gate 3: Canonical CAS Hashing & Preimage Calculation](#54-gate-3-canonical-cas-hashing--preimage-calculation)
+    * [5.5 Flat Schema Pure-IR Structure Invariant](#55-flat-schema-pure-ir-structure-invariant)
+  * [6. Forensic Reconciliation & Projection Sweeper](#6-forensic-reconciliation--projection-sweeper)
+    * [6.1 Sweeper Reconciliation Lifecycle](#61-sweeper-reconciliation-lifecycle)
+    * [6.2 Forensic Quarantine Isolation](#62-forensic-quarantine-isolation)
+      * [Quarantine Failure Reasons:](#quarantine-failure-reasons)
+  * [7. Compliance Verification Checklist](#7-compliance-verification-checklist)
+<!-- TOC -->
+
+---
+
 ## 1. Scope & Ecosystem Authority
 
 ### 1.1 The Ecosystem Role of the Schema Repository
