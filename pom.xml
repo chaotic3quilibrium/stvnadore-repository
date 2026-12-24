@@ -6,12 +6,17 @@
 
     <groupId>io.github.chaotic3quilibrium</groupId>
     <artifactId>stvnadore-repository</artifactId>
-    <version>2.0.1</version>
-    <packaging>jar</packaging>
+    <version>2.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
 
-    <name>STVN Schema Repository</name>
-    <description>Content-Addressable Storage (CAS) schema registry and relational catalog service for STVN.</description>
+    <name>STVN Schema Repository Reactor</name>
+    <description>Pure-STVN Content-Addressable Storage (CAS) schema registry reactor building the zero-dependency client SDK and Javalin server.</description>
     <url>https://github.com/chaotic3quilibrium/stvnadore-repository</url>
+
+    <modules>
+        <module>stvnadore-repository-client</module>
+        <module>stvnadore-repository-server</module>
+    </modules>
 
     <licenses>
         <license>
@@ -35,139 +40,118 @@
 
     <scm>
         <connection>scm:git:git://github.com/chaotic3quilibrium/stvnadore-repository.git</connection>
-        <developerConnection>scm:git:ssh://github.com:chaotic3quilibrium/stvnadore-repository.git</developerConnection>
+        <developerConnection>scm:git:ssh://github.com/chaotic3quilibrium/stvnadore-repository.git</developerConnection>
         <url>https://github.com/chaotic3quilibrium/stvnadore-repository</url>
     </scm>
 
     <properties>
+        <maven.compiler.release>21</maven.compiler.release>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <stvnadore.core.version>2.1.0-SNAPSHOT</stvnadore.core.version>
+        <jspecify.version>1.0.0</jspecify.version>
         <javalin.version>6.3.0</javalin.version>
-        <jackson.version>2.17.2</jackson.version>
+        <jetty.version>11.0.24</jetty.version>
         <slf4j.version>2.0.12</slf4j.version>
-        <junit.version>5.10.2</junit.version>
         <hikaricp.version>5.1.0</hikaricp.version>
         <postgresql.version>42.7.3</postgresql.version>
         <h2.version>2.3.232</h2.version>
-        <jspecify.version>1.0.0</jspecify.version>
-        <stvnadore.core.version>2.0.1</stvnadore.core.version>
+        <junit.version>5.10.2</junit.version>
+        <mockito.version>5.11.0</mockito.version>
     </properties>
-
-    <dependencies>
-        <!-- Upstream STVN Core SDK -->
-        <dependency>
-            <groupId>io.github.chaotic3quilibrium</groupId>
-            <artifactId>stvnadore-core</artifactId>
-            <version>${stvnadore.core.version}</version>
-        </dependency>
-
-        <!-- Upstream STVN Test Fixtures Zip -->
-        <dependency>
-            <groupId>io.github.chaotic3quilibrium</groupId>
-            <artifactId>stvnadore-core</artifactId>
-            <version>${stvnadore.core.version}</version>
-            <type>zip</type>
-            <classifier>fixtures</classifier>
-            <scope>test</scope>
-        </dependency>
-
-        <!-- JSpecify Nullability Annotations -->
-        <dependency>
-            <groupId>org.jspecify</groupId>
-            <artifactId>jspecify</artifactId>
-            <version>${jspecify.version}</version>
-        </dependency>
-
-        <!-- HikariCP connection pooling -->
-        <dependency>
-            <groupId>com.zaxxer</groupId>
-            <artifactId>HikariCP</artifactId>
-            <version>${hikaricp.version}</version>
-        </dependency>
-
-        <!-- PostgreSQL JDBC Driver -->
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <version>${postgresql.version}</version>
-        </dependency>
-
-        <!-- H2 Database for In-Memory Testing & Local Execution -->
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-            <version>${h2.version}</version>
-        </dependency>
-
-        <!-- Javalin core -->
-        <dependency>
-            <groupId>io.javalin</groupId>
-            <artifactId>javalin</artifactId>
-            <version>${javalin.version}</version>
-        </dependency>
-
-        <!-- Jackson Databind (required by Javalin for JSON serialization/deserialization) -->
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-            <version>${jackson.version}</version>
-        </dependency>
-
-        <!-- Slf4j API & simple logging -->
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-api</artifactId>
-            <version>${slf4j.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-simple</artifactId>
-            <version>${slf4j.version}</version>
-        </dependency>
-
-        <!-- JUnit 5 API -->
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter-api</artifactId>
-            <version>${junit.version}</version>
-            <scope>test</scope>
-        </dependency>
-
-        <!-- JUnit 5 Engine -->
-        <dependency>
-            <groupId>org.junit.jupiter</groupId>
-            <artifactId>junit-jupiter-engine</artifactId>
-            <version>${junit.version}</version>
-            <scope>test</scope>
-        </dependency>
-
-        <!-- Mockito for mocking Context -->
-        <dependency>
-            <groupId>org.mockito</groupId>
-            <artifactId>mockito-core</artifactId>
-            <version>5.11.0</version>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
 
     <dependencyManagement>
         <dependencies>
-            <!-- Resolve Jetty transitive CVEs -->
             <dependency>
                 <groupId>org.eclipse.jetty</groupId>
                 <artifactId>jetty-bom</artifactId>
-                <version>11.0.24</version>
+                <version>${jetty.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
-            <!-- Resolve Jackson transitive CVEs -->
             <dependency>
-                <groupId>com.fasterxml.jackson</groupId>
-                <artifactId>jackson-bom</artifactId>
-                <version>2.17.2</version>
-                <type>pom</type>
-                <scope>import</scope>
+                <groupId>io.github.chaotic3quilibrium</groupId>
+                <artifactId>stvnadore-core</artifactId>
+                <version>${stvnadore.core.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.chaotic3quilibrium</groupId>
+                <artifactId>stvnadore-core</artifactId>
+                <version>${stvnadore.core.version}</version>
+                <type>zip</type>
+                <classifier>fixtures</classifier>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>io.github.chaotic3quilibrium</groupId>
+                <artifactId>stvnadore-repository-client</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.jspecify</groupId>
+                <artifactId>jspecify</artifactId>
+                <version>${jspecify.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.javalin</groupId>
+                <artifactId>javalin</artifactId>
+                <version>${javalin.version}</version>
+                <exclusions>
+                    <exclusion>
+                        <groupId>com.fasterxml.jackson.core</groupId>
+                        <artifactId>*</artifactId>
+                    </exclusion>
+                </exclusions>
+            </dependency>
+            <dependency>
+                <groupId>com.zaxxer</groupId>
+                <artifactId>HikariCP</artifactId>
+                <version>${hikaricp.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.postgresql</groupId>
+                <artifactId>postgresql</artifactId>
+                <version>${postgresql.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.h2database</groupId>
+                <artifactId>h2</artifactId>
+                <version>${h2.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-simple</artifactId>
+                <version>${slf4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter-api</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter-engine</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.junit.jupiter</groupId>
+                <artifactId>junit-jupiter-params</artifactId>
+                <version>${junit.version}</version>
+                <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.mockito</groupId>
+                <artifactId>mockito-core</artifactId>
+                <version>${mockito.version}</version>
+                <scope>test</scope>
             </dependency>
         </dependencies>
     </dependencyManagement>
@@ -182,6 +166,7 @@
                     <configuration>
                         <failOnError>true</failOnError>
                         <failOnWarnings>true</failOnWarnings>
+                        <detectOfflineLinks>false</detectOfflineLinks>
                         <doclint>all</doclint>
                         <release>21</release>
                         <additionalOptions>
@@ -190,10 +175,19 @@
                         </additionalOptions>
                     </configuration>
                 </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-dependency-plugin</artifactId>
+                    <version>3.6.1</version>
+                </plugin>
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-jar-plugin</artifactId>
+                    <version>3.3.0</version>
+                </plugin>
             </plugins>
         </pluginManagement>
         <plugins>
-            <!-- Maven Compiler Plugin -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -205,10 +199,10 @@
                         <arg>-Xlint:all</arg>
                         <arg>-Xlint:-processing</arg>
                         <arg>-Xlint:-serial</arg>
+                        <arg>-Xlint:-requires-automatic</arg>
                     </compilerArgs>
                 </configuration>
             </plugin>
-            <!-- Maven Surefire Plugin (for JUnit 5 tests) -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
@@ -220,33 +214,6 @@
                         <org.slf4j.simpleLogger.defaultLogLevel>warn</org.slf4j.simpleLogger.defaultLogLevel>
                     </systemPropertyVariables>
                 </configuration>
-            </plugin>
-            <!-- Unpack Upstream Fixtures for Integration Testing -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-dependency-plugin</artifactId>
-                <version>3.6.1</version>
-                <executions>
-                    <execution>
-                        <id>unpack-fixtures</id>
-                        <phase>generate-test-resources</phase>
-                        <goals>
-                            <goal>unpack</goal>
-                        </goals>
-                        <configuration>
-                            <artifactItems>
-                                <artifactItem>
-                                    <groupId>io.github.chaotic3quilibrium</groupId>
-                                    <artifactId>stvnadore-core</artifactId>
-                                    <version>${stvnadore.core.version}</version>
-                                    <type>zip</type>
-                                    <classifier>fixtures</classifier>
-                                    <outputDirectory>${project.build.directory}/test-classes/fixtures</outputDirectory>
-                                </artifactItem>
-                            </artifactItems>
-                        </configuration>
-                    </execution>
-                </executions>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -276,6 +243,7 @@
                         <configuration>
                             <failOnError>true</failOnError>
                             <failOnWarnings>true</failOnWarnings>
+                            <detectOfflineLinks>false</detectOfflineLinks>
                             <doclint>all</doclint>
                             <release>21</release>
                             <additionalOptions>
