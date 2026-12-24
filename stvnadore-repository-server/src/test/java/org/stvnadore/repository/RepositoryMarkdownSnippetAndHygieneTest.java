@@ -282,7 +282,7 @@ class RepositoryMarkdownSnippetAndHygieneTest {
         }
 
         assertTrue(failures.isEmpty(), "Markdown STVN snippet or CAS envelope failures:\n" + String.join("\n", failures));
-        assertEquals(8, positiveCount, "Expected 8 positive ```stvn blocks across ij_stvnadore_repository Markdown files");
+        assertEquals(9, positiveCount, "Expected 9 positive ```stvn blocks across ij_stvnadore_repository Markdown files");
         assertEquals(3, casEnvelopeCount, "Expected 3 .stvn_cas.stvn envelope blocks across ij_stvnadore_repository Markdown files");
         assertTrue(verifiedRepoSpecCasPreimage, "Expected STVN_REPOSITORY_SPEC.md § 3.1.2 CAS envelope preimage verification");
     }

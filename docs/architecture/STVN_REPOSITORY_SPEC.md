@@ -63,7 +63,7 @@ flowchart TD
     LangSpec["STVN_LANGUAGE_SPEC.md (Syntax, Grammar, Pure IR, Codecs)"] -.->|"Governs Type Theory"| RepoSpec["STVN_REPOSITORY_SPEC.md (CAS Storage, Catalog, Pure-STVN API)"]
     VOP["STVN-VOP-MANIFESTO.md (Canonical Value Equivalence)"] -.->|"Governs Invariants"| RepoSpec
 
-    RepoSpec --> ClientMod["stvnadore-repository-client (JPMS Tier 1 Protocol and RepoApiWireCodec)"]
+    RepoSpec --> ClientMod["stvnadore-repository-client (JPMS Protocol, RepoApiWireCodec, SDK, and CLI)"]
     RepoSpec --> Engine["SimpleSchemaRepositoryEngine"]
     RepoSpec --> CAS["Physical CAS File Store (2/64 Sharding)"]
     RepoSpec --> Catalog["Relational Catalog (PostgreSQL / H2)"]
@@ -104,7 +104,11 @@ The repository accepts exclusively hermetic, flattened definition schema units:
 ### 1.4 Two-Module Reactor & Pure-STVN Control-Plane Contract
 
 The `stvnadore-repository` reactor builds two isolated modules with zero `application/json` payloads and zero `com.fasterxml.jackson.*` dependencies:
-1. **`stvnadore-repository-client` (`module org.stvnadore.repository.client`):** Unshaded JPMS JAR depending exclusively on `stvnadore-core` and `org.jspecify:jspecify`. Exports immutable Tier 1 `@NullMarked` protocol records (`org.stvnadore.repository.protocol`) and reflection-free dual codecs (`org.stvnadore.repository.codec.RepoApiWireCodec`) bound directly to `StvnRepoApi`.
+1. **`stvnadore-repository-client` (`module org.stvnadore.repository.client`):** Unshaded JPMS JAR depending exclusively on `stvnadore-core` and `org.jspecify:jspecify` (`java.net.http` from Java 21 LTS). Exports:
+   - `org.stvnadore.repository.protocol`: Immutable Tier 1 `@NullMarked` control-plane records and sealed error envelopes.
+   - `org.stvnadore.repository.codec`: Reflection-free dual codecs (`RepoApiWireCodec`) and RFC 9110 content negotiation (`RepoContentNegotiation`) bound directly to `StvnRepoApi`.
+   - `org.stvnadore.repository.client`: Pure-STVN Java 21 `StvnSchemaRegistryClient` (enforcing offline `InsecureTransportBlocked` on non-loopback `http://` Bearer requests, `BooleanSupplier` cancellation, total sealed outcomes, and local `StvnCatalogSchemaValidator` CAS preimage verification via `TamperedPayloadRejected`) and zero-trust caching `RemoteStvnSchemaRegistry` (verifying `StvnSchemaHasher` Strategy `0x06` UUIDv8 and Strategy `0x07` SHA-256 wire digests locally and throwing `PoisonedRegistryPayloadException` on tampering).
+   - `org.stvnadore.repository.cli`: Headless CI/CD `StvnRegistryCli` (`health`, `verify`, `publish`, `fetch`, `STVN_REGISTRY_TOKEN` environment auth, `--format text|stvn`, and exit codes `0`/`2`/`3`/`4`/`5`), packaged as a standalone fat executable strictly under classifier `cli` (`stvnadore-repository-client-2.1.0-cli.jar`) so the primary `stvnadore-repository-client-2.1.0.jar` stays 100% unshaded.
 2. **`stvnadore-repository-server`:** Javalin 6 Virtual-Thread server and HikariCP / JDBC persistence engine implementing all 12 Pure-STVN HTTP routes:
    - **`Accept: application/stvn-bin`:** Encodes control-plane responses and 5-branch `:RepoErrorEnvelope` errors as Strategy `0x07` (`ExplicitSha256`) + CRC-32C (`controlByte = 0x87`) `.stvn_b` frames (`Content-Type: application/stvn-bin; proto=1`), and encodes schema source retrievals as Strategy `0x08` (`controlByte = 0x88`) `.stvn_bd` frames.
    - **`Accept: application/stvn`, `*/*`, or omitted `Accept`:** Formats control-plane responses and `:RepoErrorEnvelope` errors via `StvnRepoApi.formatHermeticControlPlaneBody` (`Content-Type: application/stvn; charset=utf-8`), and returns unwrapped `.stvn_d` source text on schema retrieval routes.
@@ -491,3 +495,4 @@ Implementations of `stvnadore-repository` must satisfy this verification checkli
 - [x] **Check 5 (Per-`:Type` Strategy `0x06`/`0x07` Wire Indexing):** Index `type_sha256` and `type_uuid_v8` on every `TYPE` row in `schema_symbol_catalog`, returning `200` on unique schema match, `404` on miss, and `409` (`#4 :AmbiguousWireTypeError`) when `>= 2` schemas share a wire digest.
 - [x] **Check 6 (Sandbox Rebinding & Sweeper Exclusion):** Gate `/api/v1/sandbox/**` behind `LOCAL_SANDBOX` (loopback-default), enforce `If-Match-CAS` with same-hash active shard protection, archive superseded drafts in `.sandbox_superseded/`, and skip both `.quarantine/` and `.sandbox_superseded/` in `FileSystemCasScanner`.
 - [x] **Check 7 (Hexagonal Constant-Time Auth & System-Symbol Isolation):** Verify SHA-256 token digests via `MessageDigest.isEqual`, enforce per-`#domain` publish ACLs (`403` `#3 :DomainForbiddenError`), record `principal_id` in `schema_source_audit`, and reject all bundled Prelude and `:org/stvnadore/repo/v1` symbols in `schema_symbol_catalog`.
+- [x] **Check 8 (Unshaded Client SDK, Zero-Trust Wire Registry & Headless CLI):** Keep primary `stvnadore-repository-client` unshaded while attaching the fat CLI under `-cli` (`<createDependencyReducedPom>false</createDependencyReducedPom>`), enforce offline non-loopback `http://` Bearer blocking and client-side CAS preimage verification in `StvnSchemaRegistryClient`, verify Strategy `0x06`/`0x07` wire digests locally in `RemoteStvnSchemaRegistry` (`PoisonedRegistryPayloadException`), and enforce deterministic `0`/`2`/`3`/`4`/`5` exit codes in `StvnRegistryCli`.

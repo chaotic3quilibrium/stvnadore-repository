@@ -6,7 +6,7 @@
 [![Storage Topology](https://img.shields.io/badge/Storage-2%2F64%20CAS%20Sharding-orange.svg)]()
 [![Null Safety](https://img.shields.io/badge/NullMarked-JSpecify%201.0.0-brightgreen.svg)]()
 
-Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Protocol, and Pure-IR Relational Schema Catalog reactor for Strongly Typed Value Notation (STVN) 2.1.0. The two-module Maven reactor builds `stvnadore-repository-client` (an unshaded JPMS module exporting the `repo_api_v1` Tier 1 domain model and reflection-free Strategy `0x07` `0x87` binary / hermetic `.stvn` wire codecs) and `stvnadore-repository-server` (a Javalin 6 and Java 21 Virtual-Thread HTTP registry backed by PostgreSQL or embedded H2 and deterministic 2/64 `.stvn_cas.stvn` filesystem storage, with zero `application/json` or Jackson dependencies).
+Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Protocol, Zero-Dependency Client SDK / Headless CLI, and Pure-IR Relational Schema Catalog reactor for Strongly Typed Value Notation (STVN) 2.1.0. The two-module Maven reactor builds `stvnadore-repository-client` (an unshaded JPMS module exporting the `repo_api_v1` Tier 1 domain model, reflection-free Strategy `0x07` `0x87` binary / hermetic `.stvn` wire codecs, Java 21 `StvnSchemaRegistryClient`, zero-trust caching `RemoteStvnSchemaRegistry`, and headless `StvnRegistryCli` with an attached `-cli` fat classifier JAR) and `stvnadore-repository-server` (a Javalin 6 and Java 21 Virtual-Thread HTTP registry backed by PostgreSQL or embedded H2 and deterministic 2/64 `.stvn_cas.stvn` filesystem storage, with zero `application/json` or Jackson dependencies).
 
 ---
 
@@ -37,6 +37,9 @@ Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Proto
     * [CAS Envelope Framing Format (`#domain "stvn_cas"`)](#cas-envelope-framing-format-domain-stvn_cas)
     * [Lossless Pure-IR Symbol Projection (`schema_symbol_catalog`)](#lossless-pure-ir-symbol-projection-schema_symbol_catalog)
     * [Enum Subset CAS Hashing Invariants & Non-Collision Guarantees](#enum-subset-cas-hashing-invariants--non-collision-guarantees)
+  * [Pure-STVN Java 21 Client SDK & Headless CI/CD CLI](#pure-stvn-java-21-client-sdk--headless-cicd-cli)
+    * [Java 21 `StvnSchemaRegistryClient` & Zero-Trust `RemoteStvnSchemaRegistry`](#java-21-stvnschemaregistryclient--zero-trust-remotestvnschemaregistry)
+    * [Headless CI/CD CLI (`StvnRegistryCli` & `-cli` Classifier Archive)](#headless-cicd-cli-stvnregistrycli--cli-classifier-archive)
   * [Configuration & Environment Variables](#configuration--environment-variables)
   * [Building and Running](#building-and-running)
     * [Build with Maven](#build-with-maven)
@@ -60,7 +63,7 @@ Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Proto
 
 The STVN Schema Repository separates immutable content-addressable storage, shared JPMS Pure-STVN wire codecs, and lossless pure-IR relational indexing:
 
-1. **Two-Module Zero-Jackson Reactor**: `stvnadore-repository-client` (`@NullMarked module org.stvnadore.repository.client`) encapsulates the shared `repo_api_v1.stvn_repo.stvn_d` Tier 1 domain records and `RepoApiWireCodec` with zero server or Jackson dependencies; `stvnadore-repository-server` hosts the 12-route Javalin 6 HTTP edge, HikariCP/JDBC catalog, and background sweeper.
+1. **Two-Module Zero-Jackson Reactor**: `stvnadore-repository-client` (`@NullMarked module org.stvnadore.repository.client`) encapsulates the shared `repo_api_v1.stvn_repo.stvn_d` Tier 1 domain records, `RepoApiWireCodec`, `StvnSchemaRegistryClient`, zero-trust caching `RemoteStvnSchemaRegistry`, and headless `StvnRegistryCli` (with standalone `stvnadore-repository-client-2.1.0-cli.jar` attached under the `cli` classifier while keeping the primary library JAR 100% unshaded) with zero server or Jackson dependencies; `stvnadore-repository-server` hosts the 12-route Javalin 6 HTTP edge, HikariCP/JDBC catalog, and background sweeper.
 2. **Clean-Sheet 2/64 Content-Addressable Storage (CAS) & Fail-Closed Durability**: Schema sources (both `.stvn_d` and Strategy `0x08` `.stvn_bd` uploads) persist as canonical `#domain "stvn_cas"` `.stvn_cas.stvn` envelopes sharded under `<CAS_ROOT>/<prefix_2>/<full_hash_64>.stvn_cas.stvn`. Physical CAS `IOException` faults fail immediately with `HTTP 503` (`STORAGE_UNAVAILABLE`), reserving `HTTP 202` strictly for post-CAS relational projection faults.
 3. **Shared Core Gate 1/2 Validation & Gate 3 Preimage/Lineage**: Ingress validation delegates Gate 1 and Gate 2 directly to `StvnCatalogSchemaValidator` (`0`-based USV coordinates), enforces per-`#domain` publish ACLs via constant-time SHA-256 `RegistryAuthPort` adapters, verifies `X-STVN-Expected-CAS` and `X-STVN-Supersedes-CAS` DAG lineage, and supports zero-write `X-STVN-Dry-Run: true` preflight verdicts.
 4. **Lossless Relational Catalog & Per-`:Type` Wire Digest Resolution**: PostgreSQL/H2 tables (`version_catalog`, `schema_source_audit`, `schema_symbol_catalog`) enforce the $1:1$ Nominal Bijectivity Invariant (`UNIQUE (cas_hash)`), track `supersedes_cas_hash` lineage and `principal_id` audit events, and index Strategy `0x07` (`type_sha256`) and Strategy `0x06` (`type_uuid_v8`) wire digests on every cataloged `:Type`.
@@ -297,6 +300,98 @@ $$\text{CAS}(:\text{Status}) \ne \text{CAS}(:\text{ActiveStatus}) \ne \text{CAS}
 
 ---
 
+## Pure-STVN Java 21 Client SDK & Headless CI/CD CLI
+
+### Java 21 `StvnSchemaRegistryClient` & Zero-Trust `RemoteStvnSchemaRegistry`
+
+The unshaded `io.github.chaotic3quilibrium:stvnadore-repository-client:2.1.0` artifact depends exclusively on `stvnadore-core` and `org.jspecify:jspecify` (`java.net.http` from Java 21 LTS; zero Jackson or server classpath bloat):
+
+* **Total Sealed VOP Outcomes (`org.stvnadore.repository.client`):** Every operation returns an exhaustive Tier 1 `@NullMarked` sealed outcome (`HealthOutcome`, `PublishOutcome`, `SandboxRebindOutcome`, `SandboxResetOutcome`, `CatalogListOutcome`, `SchemaDetailOutcome`, `SchemaFetchOutcome`) without throwing unchecked exceptions for HTTP status errors, validation rejections, conflicts, or network timeouts.
+* **Offline Non-Loopback Cleartext Bearer Guard:** Blocks transmitting Bearer tokens over non-loopback `http://` endpoints offline (`InsecureTransportBlocked`) before opening any socket unless `allowInsecureHttpAuth(true)` is explicitly set.
+* **Client-Side Cryptographic Preimage Verification:** Every schema download (`/schemas/{name}/source`, `/schemas/cas/{hash}`, `/wire-sha256/{typeHash}`, `/wire-uuid/{uuid}`) re-validates Gate 1/2 invariants and re-computes the canonical flattened SHA-256 digest locally, returning `SchemaFetchOutcome.TamperedPayloadRejected` on mismatch.
+* **Autonomous Strategy `0x06` / `0x07` Wire Resolution (`RemoteStvnSchemaRegistry`):** Implements `StvnBinaryDecoder.StvnSchemaRegistry`, pre-checking `StvnRepoApi` control-plane types in `O(1)`, fetching unknown wire digests remotely, verifying `StvnSchemaHasher` per-`:Type` digests locally (throwing `PoisonedRegistryPayloadException` on mismatch), and caching verified `StvnSchema` instances across both UUIDv8 and SHA-256 keys.
+
+```java
+StvnRegistryClientConfig config = StvnRegistryClientConfig.builder("https://registry.example.org")
+    .bearerTokenSupplier(() -> Optional.ofNullable(System.getenv("STVN_REGISTRY_TOKEN")))
+    .build();
+
+try (StvnSchemaRegistryClient client = new StvnSchemaRegistryClient(config)) {
+    PublishOutcome outcome = client.publishPreparedFile(
+        Path.of("schemas/checkout_root.commerce.stvn_di"),
+        PublishOptions.DEFAULT
+    );
+    RemoteStvnSchemaRegistry wireRegistry = new RemoteStvnSchemaRegistry(client);
+    StvnBinaryDecoder.RootPointer root = StvnBinaryDecoder.open(wirePayloadBuffer, wireRegistry);
+}
+```
+
+### Headless CI/CD CLI (`StvnRegistryCli` & `-cli` Classifier Archive)
+
+`maven-shade-plugin` attaches a standalone executable fat JAR under the `cli` classifier (`stvnadore-repository-client-2.1.0-cli.jar`) while leaving `stvnadore-repository-client-2.1.0.jar` unshaded. Bearer tokens are read exclusively from environment variable `STVN_REGISTRY_TOKEN`.
+
+```bash
+# 1. Offline recursive Gate 1/2 verification (.stvn_d and modular .stvn_di workspaces)
+java -jar stvnadore-repository-client-2.1.0-cli.jar verify ./schemas --format text
+
+# 2. Health probe emitting zero-warning STRICT hermetic .stvn
+export STVN_REGISTRY_TOKEN="replace-with-ci-token"
+java -jar stvnadore-repository-client-2.1.0-cli.jar health \
+  --url https://registry.example.org \
+  --format stvn
+
+# 3. Pre-flight verified CI publication with strict relational indexing
+java -jar stvnadore-repository-client-2.1.0-cli.jar publish ./schemas \
+  --url https://registry.example.org \
+  --strict-index
+
+# 4. Cryptographically verified Strategy 0x08 (.stvn_bd) binary fetch by Document CAS Hash
+java -jar stvnadore-repository-client-2.1.0-cli.jar fetch \
+  --cas 4a1f8b3c9d02e7716c5409f8a12b3e4d5f60718293a4b5c6d7e8f9012345e890 \
+  --url https://registry.example.org \
+  --binary \
+  --out build/user_profile.crm.stvn_bd
+```
+
+Example hermetic `--format stvn` output from `health`:
+
+```stvn
+// health_response.stvn
+{
+  :meta {
+    #kind #BODY
+  }
+  :defs {
+    :use [ :org/stvnadore/repo/v1 { #strip } ]
+  }
+  :type :ServerHealth
+  :body (
+    "2.1.0"
+    "2.1.0"
+    #IMMUTABLE
+    #API_TOKEN
+    #FALSE
+    #TRUE
+    #TRUE
+    #Some "ci_publisher"
+    [
+      "crm"
+      "commerce"
+    ]
+  )
+}
+```
+
+| Exit Code | Meaning | Trigger Conditions |
+|:----------|:--------|:-------------------|
+| `0` | Success | `200` healthy probe, clean offline `verify`, `201`/`200` (or `202` without `--strict-index`) `publish`, or verified `fetch`. |
+| `2` | Validation or Usage Error | Invalid CLI flags, batch `--supersedes`, offline Gate 1/2 failure, or remote `HTTP 422 ValidationRejected`. |
+| `3` | Catalog or Wire Conflict | `HTTP 409` (`SchemaConflict`, `AliasConflict`, or `AmbiguousWireType`). |
+| `4` | Auth or Transport Security | `HTTP 401`, `HTTP 403 DomainForbidden`, or offline non-loopback cleartext HTTP `InsecureTransportBlocked`. |
+| `5` | Storage, Integrity, or Transport | `HTTP 202` with `--strict-index`, `HTTP 503`/`5xx`, `HTTP 404` on `fetch`, `TamperedPayloadRejected`, or network timeout/error. |
+
+---
+
 ## Configuration & Environment Variables
 
 | Variable                  | Default Value                                | Description                                                                                  |
@@ -402,6 +497,7 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 - Delegated Gate 1 and Gate 2 validation directly to `StvnCatalogSchemaValidator` (`stvnadore-core:2.1.0`), fixed physical CAS `IOException` handling to fail closed with `503 Service Unavailable` (`STORAGE_UNAVAILABLE`) instead of `202 Accepted`, and evolved `schema.sql` (`supersedes_cas_hash`, `updated_at`, `event_type`, `previous_cas_hash`, `principal_id`, `type_sha256`, `type_uuid_v8`, and extended system-symbol guard across Prelude and `:org/stvnadore/repo/v1`).
 - Added `LOCAL_SANDBOX` governance (`PUT /api/v1/sandbox/schemas/{name}` with `If-Match-CAS` optimistic rebind, same-hash active shard protection, `.sandbox_superseded/` archival excluded from `RelationalProjectionSweeper`, loopback-default bind, and `POST /api/v1/sandbox/reset`) alongside hexagonal `RegistryAuthPort` constant-time SHA-256 Bearer authentication and per-`#domain` publish ACLs.
 - Certified live HTTP server conformance against upstream `stvnadore-core` `shared-fixtures/repository/{valid,projection,rejected,wire}/**` vectors.
+- Added unshaded Pure-STVN Java 21 `StvnSchemaRegistryClient` (7 Tier 1 sealed VOP outcome hierarchies, offline non-loopback cleartext HTTP auth guard, responsive `BooleanSupplier` cancellation, and local `StvnCatalogSchemaValidator` CAS preimage verification), zero-trust caching `RemoteStvnSchemaRegistry` (autonomous Strategy `0x06`/`0x07` wire resolution with `PoisonedRegistryPayloadException` digest enforcement), and headless CI/CD `StvnRegistryCli` (`health`, `verify`, `publish`, `fetch`, `STVN_REGISTRY_TOKEN`, attached `-cli` classifier fat JAR, and deterministic exit codes `0`/`2`/`3`/`4`/`5`).
 
 ## v2.0.1
 
