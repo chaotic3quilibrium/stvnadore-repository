@@ -11,6 +11,7 @@ import org.stvnadore.core.StvnSchemaFlattener;
 import org.stvnadore.core.ir.StvnDocument;
 import org.stvnadore.core.ir.StvnValue;
 import org.stvnadore.repository.infrastructure.StvnCasPackager;
+import org.stvnadore.repository.infrastructure.TokenRegistryAuthAdapter;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -95,6 +96,19 @@ class RepositoryMarkdownSnippetAndHygieneTest {
     private static final Pattern CREATE_INDEX_PATTERN = Pattern.compile(
         "CREATE\\s+INDEX\\s+IF\\s+NOT\\s+EXISTS\\s+([a-zA-Z0-9_]+)\\s+ON\\s+([a-zA-Z0-9_]+)\\s*\\(([^)]+)\\)\\s*;",
         Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern AUTH_TOKENS_ASSIGNMENT_PATTERN = Pattern.compile(
+        "(?:export\\s+STVN_AUTH_TOKENS|\\$env:STVN_AUTH_TOKENS)\\s*=\\s*\"([^\"]+)\""
+    );
+    private static final Pattern REGISTRY_TOKEN_ASSIGNMENT_PATTERN = Pattern.compile(
+        "(?:export\\s+STVN_REGISTRY_TOKEN|\\$env:STVN_REGISTRY_TOKEN)\\s*=\\s*\"([^\"]+)\""
+    );
+    private static final Pattern H2_MEM_URL_PATTERN = Pattern.compile(
+        "jdbc:h2:mem:[^\"'\\s`)]+"
+    );
+    private static final Pattern CODE_FENCE_BLOCK_PATTERN = Pattern.compile(
+        "```[a-zA-Z0-9_+-]*\\s*\\n(.*?)```",
+        Pattern.DOTALL
     );
 
     private static List<Path> markdownFiles = List.of();
@@ -492,6 +506,101 @@ class RepositoryMarkdownSnippetAndHygieneTest {
                 }
             }
         }
+    }
+
+    @Test
+    @DisplayName("GATE-MD-06: Documented STVN_AUTH_TOKENS and STVN_REGISTRY_TOKEN preimages match, H2 mem URLs carry PostgreSQL/pool flags, and code blocks avoid PowerShell empty DB_PASSWORD deletion")
+    void testDocumentedAuthTokensH2UrlsAndPowerShellPasswordHygiene() throws IOException, NoSuchAlgorithmException {
+        List<String> violations = new ArrayList<>();
+        Set<String> documentedServerTokenDigests = new LinkedHashSet<>();
+        List<Map.Entry<String, String>> documentedClientTokens = new ArrayList<>();
+        int verifiedAuthTokenExamples = 0;
+        int verifiedH2Urls = 0;
+
+        for (Path md : markdownFiles) {
+            String rel = REPO_ROOT.relativize(md).toString().replace('\\', '/');
+            String content = Files.readString(md, StandardCharsets.UTF_8);
+
+            Matcher authMatcher = AUTH_TOKENS_ASSIGNMENT_PATTERN.matcher(content);
+            while (authMatcher.find()) {
+                String spec = authMatcher.group(1);
+                if (spec.contains("<") || spec.contains(">")) {
+                    continue;
+                }
+                verifiedAuthTokenExamples++;
+                try {
+                    TokenRegistryAuthAdapter.fromConfigString(spec, false);
+                    for (String rawEntry : spec.split(";")) {
+                        String trimmed = rawEntry.trim();
+                        if (trimmed.isEmpty()) {
+                            continue;
+                        }
+                        String[] parts = trimmed.split(":");
+                        if (parts.length == 3) {
+                            documentedServerTokenDigests.add(parts[1].trim().toLowerCase(Locale.ROOT));
+                        }
+                    }
+                } catch (IllegalArgumentException ex) {
+                    violations.add(rel + ": invalid STVN_AUTH_TOKENS example '" + spec + "' -> " + ex.getMessage());
+                }
+            }
+
+            Matcher clientTokenMatcher = REGISTRY_TOKEN_ASSIGNMENT_PATTERN.matcher(content);
+            while (clientTokenMatcher.find()) {
+                String rawToken = clientTokenMatcher.group(1);
+                if (rawToken.contains("<") || rawToken.contains(">")) {
+                    continue;
+                }
+                documentedClientTokens.add(Map.entry(rel, rawToken));
+            }
+
+            Matcher h2Matcher = H2_MEM_URL_PATTERN.matcher(content);
+            while (h2Matcher.find()) {
+                String url = h2Matcher.group();
+                if (url.contains("<") || url.contains(">") || url.endsWith("...")) {
+                    continue;
+                }
+                verifiedH2Urls++;
+                String upperUrl = url.toUpperCase(Locale.ROOT);
+                if (!upperUrl.contains("MODE=POSTGRESQL")
+                    || !upperUrl.contains("DB_CLOSE_DELAY=-1")
+                    || !upperUrl.contains("DATABASE_TO_LOWER=TRUE")) {
+                    violations.add(rel + ": H2 in-memory URL missing mandatory compatibility flags: " + url);
+                }
+            }
+
+            Matcher fenceMatcher = CODE_FENCE_BLOCK_PATTERN.matcher(content);
+            while (fenceMatcher.find()) {
+                String block = fenceMatcher.group(1);
+                if (block.contains("$env:DB_PASSWORD = \"\"") || block.contains("$env:DB_PASSWORD=\"\"")) {
+                    violations.add(rel + ": fenced code block assigns empty string to $env:DB_PASSWORD");
+                }
+            }
+        }
+
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        for (Map.Entry<String, String> clientTokenEntry : documentedClientTokens) {
+            String rel = clientTokenEntry.getKey();
+            String rawToken = clientTokenEntry.getValue();
+            String clientDigest = HexFormat.of().formatHex(
+                sha256.digest(rawToken.getBytes(StandardCharsets.UTF_8))
+            );
+            if (!documentedServerTokenDigests.contains(clientDigest)) {
+                violations.add(rel + ": documented STVN_REGISTRY_TOKEN '" + rawToken
+                    + "' hashes to SHA-256 '" + clientDigest
+                    + "', which is absent from documented STVN_AUTH_TOKENS digests "
+                    + documentedServerTokenDigests);
+            }
+        }
+
+        assertTrue(verifiedAuthTokenExamples >= 3,
+            "Expected at least 3 concrete STVN_AUTH_TOKENS examples in tracked Markdown, found: " + verifiedAuthTokenExamples);
+        assertTrue(documentedClientTokens.size() >= 2,
+            "Expected at least 2 concrete STVN_REGISTRY_TOKEN examples in tracked Markdown, found: " + documentedClientTokens.size());
+        assertTrue(verifiedH2Urls >= 4,
+            "Expected at least 4 concrete jdbc:h2:mem: URLs in tracked Markdown, found: " + verifiedH2Urls);
+        assertTrue(violations.isEmpty(),
+            "Documented configuration hygiene violations:\n" + String.join("\n", violations));
     }
 
     private record TableDefinition(

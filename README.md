@@ -41,9 +41,12 @@ Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Proto
     * [Java 21 `StvnSchemaRegistryClient` & Zero-Trust `RemoteStvnSchemaRegistry`](#java-21-stvnschemaregistryclient--zero-trust-remotestvnschemaregistry)
     * [Headless CI/CD CLI (`StvnRegistryCli` & `-cli` Classifier Archive)](#headless-cicd-cli-stvnregistrycli--cli-classifier-archive)
   * [Configuration & Environment Variables](#configuration--environment-variables)
+    * [Server Environment Variables (`RepositoryServerConfig`)](#server-environment-variables-repositoryserverconfig)
+    * [Server CLI Flags, Client CLI Environment & Fixed Runtime Limits](#server-cli-flags-client-cli-environment--fixed-runtime-limits)
   * [Building and Running](#building-and-running)
     * [Build with Maven](#build-with-maven)
-    * [Local Execution with Embedded H2](#local-execution-with-embedded-h2)
+    * [Embedded H2 `LOCAL_SANDBOX` Inner-Loop Quickstart (Zero-PostgreSQL / Zero-Docker)](#embedded-h2-local_sandbox-inner-loop-quickstart-zero-postgresql--zero-docker)
+    * [Embedded H2 `IMMUTABLE` + Scoped `API_TOKEN` Quickstart & `StvnRegistryCli` Verification](#embedded-h2-immutable--scoped-api_token-quickstart--stvnregistrycli-verification)
     * [Production Execution with PostgreSQL & Docker](#production-execution-with-postgresql--docker)
 * [Support](#support)
   * [License](#license)
@@ -335,7 +338,7 @@ try (StvnSchemaRegistryClient client = new StvnSchemaRegistryClient(config)) {
 java -jar stvnadore-repository-client-2.1.0-cli.jar verify ./schemas --format text
 
 # 2. Health probe emitting zero-warning STRICT hermetic .stvn
-export STVN_REGISTRY_TOKEN="replace-with-ci-token"
+export STVN_REGISTRY_TOKEN="<ci-bearer-token>"
 java -jar stvnadore-repository-client-2.1.0-cli.jar health \
   --url https://registry.example.org \
   --format stvn
@@ -394,20 +397,30 @@ Example hermetic `--format stvn` output from `health`:
 
 ## Configuration & Environment Variables
 
-| Variable                  | Default Value                                | Description                                                                                  |
-|:--------------------------|:---------------------------------------------|:---------------------------------------------------------------------------------------------|
-| `CAS_ROOT`                | `data/cas`                                   | Root directory for 2/64 `.stvn_cas.stvn` CAS storage.                                        |
-| `DB_URL`                  | `jdbc:postgresql://localhost:5432/stvnadore` | JDBC connection URL (PostgreSQL 15+ or H2 `MODE=PostgreSQL`).                                |
-| `DB_USER`                 | `postgres`                                   | Database connection username.                                                                |
-| `DB_PASSWORD`             | `password`                                   | Database connection password.                                                                |
-| `DB_AUTO_INIT`            | `false`                                      | When `true`, automatically executes `schema.sql` on startup.                                 |
-| `STVN_HOST`               | `0.0.0.0` (`127.0.0.1` in `LOCAL_SANDBOX`)   | Bind host (`LOCAL_SANDBOX` requires loopback unless `--allow-non-loopback-sandbox` is set).  |
-| `STVN_PORT`               | `8080`                                       | HTTP listen port (`0` selects an ephemeral port).                                            |
-| `STVN_REGISTRY_MODE`      | `IMMUTABLE`                                  | `IMMUTABLE` or `LOCAL_SANDBOX`.                                                              |
-| `STVN_AUTH_MODE`          | `NONE`                                       | `NONE` or `API_TOKEN`.                                                                       |
-| `STVN_READ_AUTH_REQUIRED` | `false`                                      | When `true` under `API_TOKEN`, read routes (except `/api/v1/health`) require Bearer tokens.  |
-| `STVN_AUTH_TOKENS`        | *(unset)*                                    | Semicolon-separated `<principal>:<token>:<domain1,domain2|*>` rules (required in `API_TOKEN`).|
-| `SWEEPER_INTERVAL_MS`     | `60000`                                      | Background `RelationalProjectionSweeper` reconciliation interval in milliseconds.            |
+### Server Environment Variables (`RepositoryServerConfig`)
+
+`RepositoryApplication` resolves all startup settings via `RepositoryServerConfig.fromEnvironment(System.getenv(), args)`. By default, the server fails closed toward production safety (`STVN_REGISTRY_MODE=IMMUTABLE`, `DB_URL=jdbc:postgresql://localhost:5432/stvnadore`, and `DB_AUTO_INIT=false`).
+
+| Variable | Default | Accepted Values / Format | Fail-Fast Validation & Runtime Behavior |
+|:---------|:--------|:-------------------------|:----------------------------------------|
+| `STVN_REGISTRY_MODE` | `IMMUTABLE` | `IMMUTABLE` or `LOCAL_SANDBOX` (case-insensitive) | Rejects unknown values with `IllegalArgumentException`. `IMMUTABLE` disables `/api/v1/sandbox/**` (`404`); `LOCAL_SANDBOX` enables `If-Match-CAS` rebind and reset routes. |
+| `STVN_HOST` | `0.0.0.0` (`IMMUTABLE`) or `127.0.0.1` (`LOCAL_SANDBOX`) | Non-blank hostname or IPv4/IPv6 literal | Rejects blank hosts. In `LOCAL_SANDBOX`, rejects non-loopback addresses (`IllegalArgumentException`) unless `--allow-non-loopback-sandbox` is passed on the command line. |
+| `STVN_PORT` | `8080` | Integer `0..65535` (`0` selects an ephemeral OS port) | Rejects non-integers (`NumberFormatException`) and out-of-range ports (`IllegalArgumentException`). |
+| `STVN_AUTH_MODE` | `NONE` | `NONE` or `API_TOKEN` (case-insensitive) | Rejects unknown values with `IllegalArgumentException`. Selects `NoOpRegistryAuthAdapter` (`NONE`) or constant-time SHA-256 `TokenRegistryAuthAdapter` (`API_TOKEN`). |
+| `STVN_READ_AUTH_REQUIRED` | `false` | `true` or `false` | Evaluated when `STVN_AUTH_MODE=API_TOKEN`. When `false`, read routes (including `GET /api/v1/health`) allow anonymous reads; when `true`, all read routes (including `GET /api/v1/health`) require a valid Bearer token (`401` otherwise). |
+| `STVN_AUTH_TOKENS` | *(unset)* | `<principalId>:<64_hex_sha256>:<domain1,domain2\|*>[;...]` | Required when `STVN_AUTH_MODE=API_TOKEN` (`IllegalArgumentException` if blank). `<principalId>` must match `^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`, `<64_hex_sha256>` must be the 64-character hex SHA-256 digest of the UTF-8 Bearer token (`^[0-9a-fA-F]{64}$`, never raw plaintext), and domains must be `*` or comma-separated `^[a-zA-Z0-9_-]{1,64}$`. |
+| `CAS_ROOT` | `data/cas` | Local directory path | Root directory for 2/64 `<prefix_2>/<full_hash_64>.stvn_cas.stvn` shards, `.quarantine/`, and `.sandbox_superseded/`. Created automatically on write or health probe. |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/stvnadore` | PostgreSQL 15+ or H2 (`MODE=PostgreSQL`) JDBC URL | Verified eagerly by `HikariDataSource` at boot; fails closed with `HikariPool$PoolInitializationException` if unreachable. |
+| `DB_USER` | `postgres` | Database username | Passed directly to HikariCP (`sa` recommended for embedded H2). |
+| `DB_PASSWORD` | `password` | Database password | Passed directly to HikariCP (use a non-empty value such as `sa` for embedded H2; never assign `$env:DB_PASSWORD = ""` in Windows PowerShell). |
+| `DB_AUTO_INIT` | `false` | `true` or `false` | When `true`, `DatabaseInitializer` executes classpath `/schema.sql` (`CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`) idempotently on startup. Keep `false` in managed production PostgreSQL environments. |
+| `SWEEPER_INTERVAL_MS` | `60000` | Positive integer (`> 0`) milliseconds | Rejects `<= 0` (`IllegalArgumentException`). Sleep interval between background `RelationalProjectionSweeper` reconciliation passes. |
+
+### Server CLI Flags, Client CLI Environment & Fixed Runtime Limits
+
+* **Server Command-Line Flag (`--allow-non-loopback-sandbox`):** Explicit override passed to `RepositoryApplication` permitting non-loopback `STVN_HOST` bindings (such as `0.0.0.0` inside an isolated container bridge) while `STVN_REGISTRY_MODE=LOCAL_SANDBOX` is active.
+* **Client CLI Environment Variable (`STVN_REGISTRY_TOKEN`):** Read exclusively by `StvnRegistryCli` (`stvnadore-repository-client-2.1.0-cli.jar`) to supply the raw `Authorization: Bearer <token>` credential on `health`, `publish`, and `fetch` without exposing secrets in process argument lists.
+* **Fixed Runtime Pool & Frame Constants (`RepositoryApplication`):** HikariCP runs with `maximumPoolSize=10`, `minimumIdle=2`, `idleTimeout=30000` ms, and `connectionTimeout=5000` ms. Javalin / Jetty runs on Java 21 Virtual Threads with `http.maxRequestSize = 68,157,440` bytes (`65 MiB`, `1 MiB` above `StvnVocabulary.MAX_WIRE_UTF8_FRAME_BYTES`) so payloads exceeding `64 MiB` receive a structured Pure-STVN `HTTP 422` (`E012` / `ERR_CAPACITY_OVERFLOW`) diagnostic instead of a transport socket reset.
 
 ---
 
@@ -415,35 +428,221 @@ Example hermetic `--format stvn` output from `health`:
 
 ### Build with Maven
 
+**Windows PowerShell:**
+
+```powershell
+.\mvnw.cmd clean test
+.\mvnw.cmd clean install -DskipTests
+.\mvnw.cmd compile javadoc:jar -Prelease
+```
+
+**Linux / macOS (`bash`):**
+
 ```bash
 ./mvnw clean test
+./mvnw clean install -DskipTests
 ./mvnw compile javadoc:jar -Prelease
 ```
 
-### Local Execution with Embedded H2
+### Embedded H2 `LOCAL_SANDBOX` Inner-Loop Quickstart (Zero-PostgreSQL / Zero-Docker)
+
+> [!NOTE]
+> **Reactor Install Prerequisite:** When running from a fresh source checkout, execute `.\mvnw.cmd clean install -DskipTests` (`./mvnw clean install -DskipTests` on Linux/macOS) once from the reactor root first so `stvnadore-repository-client` and the standalone `-cli` archive are built locally before invoking `-pl stvnadore-repository-server` or `StvnRegistryCli`.
+
+Launching `RepositoryApplication` without `DB_*` variables connects to the fail-closed production default `jdbc:postgresql://localhost:5432/stvnadore` and exits with `Connection to localhost:5432 refused` if PostgreSQL is not running. For local schema authoring and live pairing with IntelliJ IDEA (**Settings | Tools | STVN Schema Registries** -> pre-seeded **Local Sandbox** at `http://127.0.0.1:8080`), run the server on embedded in-memory H2:
+
+**Windows PowerShell:**
+
+```powershell
+$env:DB_URL = "jdbc:h2:mem:stvn_sandbox;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+$env:DB_USER = "sa"
+$env:DB_PASSWORD = "sa"
+$env:DB_AUTO_INIT = "true"
+$env:STVN_REGISTRY_MODE = "LOCAL_SANDBOX"
+$env:STVN_AUTH_MODE = "NONE"
+$env:STVN_HOST = "127.0.0.1"
+$env:STVN_PORT = "8080"
+$env:CAS_ROOT = "target/cas_sandbox"
+
+# Option A: Run directly from the Maven reactor (quote the entire -D property in PowerShell)
+.\mvnw.cmd -pl stvnadore-repository-server compile exec:java "-Dexec.mainClass=org.stvnadore.repository.RepositoryApplication"
+
+# Option B: Run the packaged 2.1.0 server JAR directly on Java 21 without exec-maven-plugin
+.\mvnw.cmd -pl stvnadore-repository-server dependency:copy-dependencies "-DincludeScope=runtime"
+java -cp "stvnadore-repository-server\target\stvnadore-repository-server-2.1.0.jar;stvnadore-repository-server\target\dependency\*" org.stvnadore.repository.RepositoryApplication
+```
+
+**Linux / macOS (`bash`):**
 
 ```bash
-export DB_URL="jdbc:h2:mem:stvnadore;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
+export DB_URL="jdbc:h2:mem:stvn_sandbox;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+export DB_USER="sa"
+export DB_PASSWORD="sa"
 export DB_AUTO_INIT="true"
-export CAS_ROOT="target/cas_data"
-./mvnw -pl stvnadore-repository-server exec:java -Dexec.mainClass="org.stvnadore.repository.RepositoryApplication"
+export STVN_REGISTRY_MODE="LOCAL_SANDBOX"
+export STVN_AUTH_MODE="NONE"
+export STVN_HOST="127.0.0.1"
+export STVN_PORT="8080"
+export CAS_ROOT="target/cas_sandbox"
+
+# Option A: Run directly from the Maven reactor
+./mvnw -pl stvnadore-repository-server compile exec:java -Dexec.mainClass="org.stvnadore.repository.RepositoryApplication"
+
+# Option B: Run the packaged 2.1.0 server JAR directly on Java 21 without exec-maven-plugin
+./mvnw -pl stvnadore-repository-server dependency:copy-dependencies -DincludeScope=runtime
+java -cp "stvnadore-repository-server/target/stvnadore-repository-server-2.1.0.jar:stvnadore-repository-server/target/dependency/*" org.stvnadore.repository.RepositoryApplication
+```
+
+**Required Embedded H2 & Shell Invariants:**
+* **`DB_URL` Compatibility Flags:** `MODE=PostgreSQL` enables PostgreSQL 15+ DDL and temporal type compatibility for `schema.sql` and `JdbcIndexRepository`; `DB_CLOSE_DELAY=-1` keeps the in-memory H2 catalog alive across HikariCP idle-connection turnover for the lifetime of the server JVM; `DATABASE_TO_LOWER=TRUE` folds unquoted SQL identifiers to lowercase to match PostgreSQL metadata queries.
+* **`DB_AUTO_INIT=true`:** Executes classpath `/schema.sql` idempotently at startup (`version_catalog`, `schema_source_audit`, `schema_symbol_catalog`). Without `DB_AUTO_INIT=true`, an in-memory H2 instance boots with zero tables.
+* **Windows PowerShell Empty-String Deletion Pitfall (`DB_PASSWORD=sa`):** In Windows PowerShell, assigning `$env:DB_PASSWORD = ""` removes `DB_PASSWORD` from the process environment block (`System.getenv("DB_PASSWORD") == null`), causing `RepositoryServerConfig` to fall back to default `"password"`. Always supply an explicit non-empty credential such as `DB_USER=sa` and `DB_PASSWORD=sa`.
+
+### Embedded H2 `IMMUTABLE` + Scoped `API_TOKEN` Quickstart & `StvnRegistryCli` Verification
+
+`STVN_AUTH_TOKENS` stores pre-hashed 64-character hexadecimal SHA-256 digests (`<principalId>:<64_hex_sha256>:<domain1,domain2|*>`) rather than plaintext tokens. For sample token `stvn-local-commerce-token`, the UTF-8 SHA-256 digest (hashed without a trailing newline) is `5a4253f6080f7c1cae398cbe1a0aee01d043ffc4a9a17b055170b2924035a103`.
+
+**1. Start the `IMMUTABLE` + `API_TOKEN` Server on Embedded H2 (Terminal 1):**
+
+**Windows PowerShell (5.1 & 7+ compatible):**
+
+```powershell
+# Optional: Verify the 64-hex UTF-8 SHA-256 digest for "stvn-local-commerce-token"
+$Sha = [System.Security.Cryptography.SHA256]::Create()
+[System.BitConverter]::ToString($Sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes("stvn-local-commerce-token"))).Replace("-", "").ToLowerInvariant()
+$Sha.Dispose()
+
+$env:DB_URL = "jdbc:h2:mem:stvn_immutable;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+$env:DB_USER = "sa"
+$env:DB_PASSWORD = "sa"
+$env:DB_AUTO_INIT = "true"
+$env:STVN_REGISTRY_MODE = "IMMUTABLE"
+$env:STVN_AUTH_MODE = "API_TOKEN"
+$env:STVN_READ_AUTH_REQUIRED = "false"
+$env:STVN_AUTH_TOKENS = "ci_publisher:5a4253f6080f7c1cae398cbe1a0aee01d043ffc4a9a17b055170b2924035a103:crm,commerce"
+$env:STVN_HOST = "127.0.0.1"
+$env:STVN_PORT = "8080"
+$env:CAS_ROOT = "target/cas_immutable"
+
+.\mvnw.cmd -pl stvnadore-repository-server compile exec:java "-Dexec.mainClass=org.stvnadore.repository.RepositoryApplication"
+```
+
+**Linux / macOS (`bash`):**
+
+```bash
+# Optional: Compute a 64-hex UTF-8 SHA-256 digest without a trailing newline (use printf '%s', not echo)
+# Linux coreutils alternative: sha256sum
+printf '%s' 'stvn-local-commerce-token' | shasum -a 256
+
+export DB_URL="jdbc:h2:mem:stvn_immutable;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE"
+export DB_USER="sa"
+export DB_PASSWORD="sa"
+export DB_AUTO_INIT="true"
+export STVN_REGISTRY_MODE="IMMUTABLE"
+export STVN_AUTH_MODE="API_TOKEN"
+export STVN_READ_AUTH_REQUIRED="false"
+export STVN_AUTH_TOKENS="ci_publisher:5a4253f6080f7c1cae398cbe1a0aee01d043ffc4a9a17b055170b2924035a103:crm,commerce"
+export STVN_HOST="127.0.0.1"
+export STVN_PORT="8080"
+export CAS_ROOT="target/cas_immutable"
+
+./mvnw -pl stvnadore-repository-server compile exec:java -Dexec.mainClass="org.stvnadore.repository.RepositoryApplication"
+```
+
+**2. Verify Authenticated Health, Authorized Publish & `#domain` ACL Enforcement via `StvnRegistryCli` (Terminal 2):**
+
+**Windows PowerShell:**
+
+```powershell
+New-Item -ItemType Directory -Force -Path "target/quickstart" | Out-Null
+[System.IO.File]::WriteAllText(
+    "$PWD/target/quickstart/user_profile.crm.stvn_d",
+    "{`n  :meta {`n    #name `"user_profile`"`n    #domain `"crm`"`n    #kind #DEFS`n  }`n  :defs {`n    :UserId { #unsigned #size 64 } :Int`n  }`n}`n",
+    [System.Text.UTF8Encoding]::new($false)
+)
+[System.IO.File]::WriteAllText(
+    "$PWD/target/quickstart/ledger.finance.stvn_d",
+    "{`n  :meta {`n    #name `"ledger`"`n    #domain `"finance`"`n    #kind #DEFS`n  }`n  :defs {`n    :LedgerId { #unsigned #size 64 } :Int`n  }`n}`n",
+    [System.Text.UTF8Encoding]::new($false)
+)
+
+$env:STVN_REGISTRY_TOKEN = "stvn-local-commerce-token"
+
+# 1. Authenticated health check -> exit code 0 (principal=ci_publisher)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar health --url http://127.0.0.1:8080 --format text
+
+# 2. Authorized #domain "crm" publication -> exit code 0 (HTTP 201 Created)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar publish target/quickstart/user_profile.crm.stvn_d --url http://127.0.0.1:8080 --strict-index
+
+# 3. Unauthorized #domain "finance" publication -> fails closed with exit code 4 (HTTP 403 DomainForbiddenError)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar publish target/quickstart/ledger.finance.stvn_d --url http://127.0.0.1:8080 --strict-index
+```
+
+**Linux / macOS (`bash`):**
+
+```bash
+mkdir -p target/quickstart
+cat << 'EOF' > target/quickstart/user_profile.crm.stvn_d
+{
+  :meta {
+    #name "user_profile"
+    #domain "crm"
+    #kind #DEFS
+  }
+  :defs {
+    :UserId { #unsigned #size 64 } :Int
+  }
+}
+EOF
+cat << 'EOF' > target/quickstart/ledger.finance.stvn_d
+{
+  :meta {
+    #name "ledger"
+    #domain "finance"
+    #kind #DEFS
+  }
+  :defs {
+    :LedgerId { #unsigned #size 64 } :Int
+  }
+}
+EOF
+
+export STVN_REGISTRY_TOKEN="stvn-local-commerce-token"
+
+# 1. Authenticated health check -> exit code 0 (principal=ci_publisher)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar health \
+  --url http://127.0.0.1:8080 \
+  --format text
+
+# 2. Authorized #domain "crm" publication -> exit code 0 (HTTP 201 Created)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar publish \
+  target/quickstart/user_profile.crm.stvn_d \
+  --url http://127.0.0.1:8080 \
+  --strict-index
+
+# 3. Unauthorized #domain "finance" publication -> fails closed with exit code 4 (HTTP 403 DomainForbiddenError)
+java -jar stvnadore-repository-client/target/stvnadore-repository-client-2.1.0-cli.jar publish \
+  target/quickstart/ledger.finance.stvn_d \
+  --url http://127.0.0.1:8080 \
+  --strict-index
 ```
 
 ### Production Execution with PostgreSQL & Docker
 
 ```bash
-# 1. Start PostgreSQL
+# 1. Start PostgreSQL 16
 docker run --name stvn-postgres -e POSTGRES_DB=stvnadore -e POSTGRES_PASSWORD=password -p 5432:5432 -d postgres:16-alpine
 
-# 2. Run Repository Server with Bearer Domain ACLs
+# 2. Initialize schema.sql once (or set DB_AUTO_INIT="true" on initial bootstrap only, then revert to "false")
 export DB_URL="jdbc:postgresql://localhost:5432/stvnadore"
 export DB_USER="postgres"
 export DB_PASSWORD="password"
-export DB_AUTO_INIT="true"
+export DB_AUTO_INIT="false"
 export STVN_REGISTRY_MODE="IMMUTABLE"
 export STVN_AUTH_MODE="API_TOKEN"
-export STVN_AUTH_TOKENS="ci_publisher:replace-with-secret-token:crm,commerce"
-./mvnw -pl stvnadore-repository-server exec:java -Dexec.mainClass="org.stvnadore.repository.RepositoryApplication"
+# 64-hex SHA-256 digest computed via: printf '%s' '<secret-token>' | shasum -a 256 (Linux coreutils alternative: sha256sum)
+export STVN_AUTH_TOKENS="ci_publisher:5a4253f6080f7c1cae398cbe1a0aee01d043ffc4a9a17b055170b2924035a103:crm,commerce"
+./mvnw -pl stvnadore-repository-server compile exec:java -Dexec.mainClass="org.stvnadore.repository.RepositoryApplication"
 ```
 
 ---

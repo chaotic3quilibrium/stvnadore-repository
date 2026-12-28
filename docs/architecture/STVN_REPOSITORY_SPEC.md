@@ -37,6 +37,7 @@
     * [4.1 Ingress Conflict & Durability Calculus Matrix](#41-ingress-conflict--durability-calculus-matrix)
     * [4.2 Local Sandbox Rebinding (`LOCAL_SANDBOX`) & Same-Hash Shard Protection](#42-local-sandbox-rebinding-local_sandbox--same-hash-shard-protection)
     * [4.3 Hexagonal Bearer Authentication & Per-Domain Publish ACLs](#43-hexagonal-bearer-authentication--per-domain-publish-acls)
+    * [4.4 Runtime Configuration & Fail-Closed Startup Defaults (`RepositoryServerConfig`)](#44-runtime-configuration--fail-closed-startup-defaults-repositoryserverconfig)
   * [5. Ingress Gates & Presentation Sanitization](#5-ingress-gates--presentation-sanitization)
     * [5.1 Perimeter Capacity Bounds](#51-perimeter-capacity-bounds)
     * [5.2 Gate 1: Filename Extension Hygiene](#52-gate-1-filename-extension-hygiene)
@@ -390,6 +391,25 @@ flowchart TD
 `RegistryAuthPort` decouples transport security into two adapters:
 - **`NoOpRegistryAuthAdapter` (`AuthMode.NONE`):** Permits anonymous access (`principalId = "anonymous"`).
 - **`TokenRegistryAuthAdapter` (`AuthMode.API_TOKEN`):** Evaluates `Authorization: Bearer <token>` by hashing candidate tokens with SHA-256 and comparing 32-byte digests in constant time (`MessageDigest.isEqual`) across every configured credential entry without early exit or raw token logging. Missing or invalid tokens return `401 Unauthorized` (`#5 :ProtocolError("UNAUTHORIZED", ...)`). Unauthorized `:meta #domain` publish targets fail at Gate 2 with `403 Forbidden` (`#3 :DomainForbiddenError`). Every write records `principal_id` in `schema_source_audit`.
+
+### 4.4 Runtime Configuration & Fail-Closed Startup Defaults (`RepositoryServerConfig`)
+
+`RepositoryServerConfig.fromEnvironment` enforces fail-closed production defaults whenever environment variables are omitted:
+
+| Environment Variable | Default | Normative Validation & Persistence Contract |
+|:---|:---|:---|
+| `STVN_REGISTRY_MODE` | `IMMUTABLE` | `IMMUTABLE` or `LOCAL_SANDBOX` (`IllegalArgumentException` otherwise). |
+| `STVN_HOST` | `0.0.0.0` (`IMMUTABLE`) or `127.0.0.1` (`LOCAL_SANDBOX`) | Non-blank bind address. `LOCAL_SANDBOX` rejects non-loopback hosts unless `--allow-non-loopback-sandbox` is passed on the command line. |
+| `STVN_PORT` | `8080` | TCP listen port in `0..65535` (`0` binds an ephemeral port). |
+| `STVN_AUTH_MODE` | `NONE` | `NONE` (`NoOpRegistryAuthAdapter`) or `API_TOKEN` (`TokenRegistryAuthAdapter`). |
+| `STVN_READ_AUTH_REQUIRED` | `false` | When `true` under `API_TOKEN`, all read routes (including `GET /api/v1/health`) require a valid Bearer token (`401` otherwise). |
+| `STVN_AUTH_TOKENS` | *(unset)* | Semicolon-delimited `<principalId>:<64_hex_sha256>:<domain1,domain2\|*>` credentials required when `STVN_AUTH_MODE=API_TOKEN` (`^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`, `^[0-9a-fA-F]{64}$` UTF-8 SHA-256 token digest, and `*` or comma-separated `^[a-zA-Z0-9_-]{1,64}$`). |
+| `CAS_ROOT` | `data/cas` | Filesystem root for 2/64 `<prefix_2>/<full_hash_64>.stvn_cas.stvn` shards, `.quarantine/`, and `.sandbox_superseded/`. |
+| `DB_URL` | `jdbc:postgresql://localhost:5432/stvnadore` | PostgreSQL 15+ or embedded H2 JDBC URL (`jdbc:h2:mem:<db>;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE` so PostgreSQL DDL types, HikariCP pool connection lifecycle, and lowercase identifier folding match `schema.sql`). |
+| `DB_USER` | `postgres` | JDBC username (`sa` for embedded H2). |
+| `DB_PASSWORD` | `password` | JDBC password (non-empty `sa` for embedded H2; Windows PowerShell operators must not assign `$env:DB_PASSWORD = ""` because PowerShell deletes empty-string environment variables, causing fallback to `"password"`). |
+| `DB_AUTO_INIT` | `false` | Fail-closed `false` default skips automatic DDL. Setting `DB_AUTO_INIT=true` executes classpath `/schema.sql` idempotently at startup (mandatory for in-memory H2 instances). |
+| `SWEEPER_INTERVAL_MS` | `60000` | Positive (`> 0`) millisecond interval between `RelationalProjectionSweeper` virtual-thread passes. |
 
 ---
 
