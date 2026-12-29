@@ -10,7 +10,7 @@ Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Proto
 
 ---
 
-- Version: 2.1.0 - 2026.12.24
+- Version: 2.1.0 - 2026.12.29
 
 ---
 
@@ -39,7 +39,7 @@ Production Content-Addressable Storage (CAS), Pure-STVN Control-Plane Wire Proto
     * [Enum Subset CAS Hashing Invariants & Non-Collision Guarantees](#enum-subset-cas-hashing-invariants--non-collision-guarantees)
   * [Pure-STVN Java 21 Client SDK & Headless CI/CD CLI](#pure-stvn-java-21-client-sdk--headless-cicd-cli)
     * [Java 21 `StvnSchemaRegistryClient` & Zero-Trust `RemoteStvnSchemaRegistry`](#java-21-stvnschemaregistryclient--zero-trust-remotestvnschemaregistry)
-    * [Headless CI/CD CLI (`StvnRegistryCli` & `-cli` Classifier Archive)](#headless-cicd-cli-stvnregistrycli--cli-classifier-archive)
+    * [Headless CI/CD CLI (`StvnRegistryCli` & `-cli` Classifier Archive)](#headless-cicd-cli-stvnregistrycli---cli-classifier-archive)
   * [Configuration & Environment Variables](#configuration--environment-variables)
     * [Server Environment Variables (`RepositoryServerConfig`)](#server-environment-variables-repositoryserverconfig)
     * [Server CLI Flags, Client CLI Environment & Fixed Runtime Limits](#server-cli-flags-client-cli-environment--fixed-runtime-limits)
@@ -690,7 +690,7 @@ Please email: <jim.oflaherty.jr+srrml@gmail.com>, letting us know what license y
 
 ## v2.1.0
 
-- 2026.12.24
+- 2026.12.29
 - Converted `stvnadore-repository` into a zero-Jackson two-module Maven reactor building unshaded JPMS module `stvnadore-repository-client` (`org.stvnadore.repository.client`, shared `repo_api_v1` Tier 1 `@NullMarked` domain records and Strategy `0x07` `0x87` binary / hermetic `.stvn` `RepoApiWireCodec`) and `stvnadore-repository-server`.
 - Replaced all `application/json` endpoints and `com.fasterxml.jackson.*` dependencies with 12 Pure-STVN HTTP routes governed by `StvnRepoApi` (`repo_api_v1.stvn_repo.stvn_d`), including `/api/v1/health`, paginated `/api/v1/schemas`, `/api/v1/schemas/{name}`, `/api/v1/schemas/{name}/source`, `/api/v1/schemas/wire-sha256/{typeHash}`, `/api/v1/schemas/wire-uuid/{uuid}`, `X-STVN-Expected-CAS`, `X-STVN-Supersedes-CAS`, `X-STVN-Dry-Run: true`, and textual `406 Not Acceptable` (`#5 :ProtocolError`).
 - Delegated Gate 1 and Gate 2 validation directly to `StvnCatalogSchemaValidator` (`stvnadore-core:2.1.0`), fixed physical CAS `IOException` handling to fail closed with `503 Service Unavailable` (`STORAGE_UNAVAILABLE`) instead of `202 Accepted`, and evolved `schema.sql` (`supersedes_cas_hash`, `updated_at`, `event_type`, `previous_cas_hash`, `principal_id`, `type_sha256`, `type_uuid_v8`, and extended system-symbol guard across Prelude and `:org/stvnadore/repo/v1`).
